@@ -8,6 +8,8 @@ export interface DebounceOptions {
   trailing?: boolean;
   /** Maximum time the function is allowed to be delayed */
   maxWait?: number;
+  /** Optional AbortSignal to cancel pending executions */
+  signal?: AbortSignal;
 }
 
 /**
@@ -18,6 +20,8 @@ export interface ThrottleOptions {
   leading?: boolean;
   /** Execute function on the trailing edge of the timeout */
   trailing?: boolean;
+  /** Optional AbortSignal to cancel pending executions */
+  signal?: AbortSignal;
 }
 
 /**

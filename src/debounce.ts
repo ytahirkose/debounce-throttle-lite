@@ -3,12 +3,12 @@ import { AnyFunction, DebounceOptions, DebouncedThrottledFunction } from './type
 /**
  * Creates a debounced function that delays invoking func until after wait milliseconds
  * have elapsed since the last time the debounced function was invoked.
- * 
+ *
  * @param func - The function to debounce
  * @param wait - The number of milliseconds to delay
  * @param options - Configuration options
  * @returns The debounced function
- * 
+ *
  * @example
  * ```typescript
  * const debouncedSearch = debounce(searchFunction, 300);
@@ -20,15 +20,21 @@ export function debounce<T extends AnyFunction>(
   wait: number,
   options: DebounceOptions = {}
 ): DebouncedThrottledFunction<T> {
+  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
   const {
     leading = false,
     trailing = true,
-    maxWait
+    maxWait,
+    signal
   } = options;
 
-  let timeoutId: NodeJS.Timeout | undefined;
-  let maxTimeoutId: NodeJS.Timeout | undefined;
-  let lastCallTime = 0;
+  const maxing = maxWait !== undefined;
+  const effectiveMaxWait = maxing
+    ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
+    : 0;
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let lastCallTime: number | undefined;
   let lastInvokeTime = 0;
   let lastArgs: Parameters<T> | undefined;
   let lastThis: any;
@@ -47,27 +53,32 @@ export function debounce<T extends AnyFunction>(
 
   function leadingEdge(time: number): ReturnType<T> | undefined {
     lastInvokeTime = time;
-    timeoutId = setTimeout(timerExpired, wait);
+    timeoutId = setTimeout(timerExpired, normalizedWait);
     return leading ? invokeFunc(time) : result;
   }
 
   function remainingWait(time: number): number {
-    const timeSinceLastCall = time - lastCallTime;
+    const timeSinceLastCall = time - (lastCallTime ?? 0);
     const timeSinceLastInvoke = time - lastInvokeTime;
-    const timeWaiting = wait - timeSinceLastCall;
+    const timeWaiting = normalizedWait - timeSinceLastCall;
 
-    return maxWait ? Math.min(timeWaiting, maxWait - timeSinceLastInvoke) : timeWaiting;
+    return Math.max(
+      0,
+      maxing ? Math.min(timeWaiting, effectiveMaxWait - timeSinceLastInvoke) : timeWaiting
+    );
   }
 
   function shouldInvoke(time: number): boolean {
+    if (lastCallTime === undefined) {
+      return true;
+    }
     const timeSinceLastCall = time - lastCallTime;
     const timeSinceLastInvoke = time - lastInvokeTime;
 
     return (
-      lastCallTime === 0 ||
-      timeSinceLastCall >= wait ||
+      timeSinceLastCall >= normalizedWait ||
       timeSinceLastCall < 0 ||
-      (maxWait !== undefined && timeSinceLastInvoke >= maxWait)
+      (maxing && timeSinceLastInvoke >= effectiveMaxWait)
     );
   }
 
@@ -83,7 +94,7 @@ export function debounce<T extends AnyFunction>(
   function trailingEdge(time: number): ReturnType<T> | undefined {
     timeoutId = undefined;
 
-    if (trailing && lastArgs) {
+    if (trailing && lastArgs !== undefined) {
       return invokeFunc(time);
     }
     lastArgs = undefined;
@@ -95,22 +106,32 @@ export function debounce<T extends AnyFunction>(
     if (timeoutId !== undefined) {
       clearTimeout(timeoutId);
     }
-    if (maxTimeoutId !== undefined) {
-      clearTimeout(maxTimeoutId);
-    }
     lastInvokeTime = 0;
-    lastCallTime = 0;
+    lastCallTime = undefined;
     lastArgs = undefined;
     lastThis = undefined;
     timeoutId = undefined;
-    maxTimeoutId = undefined;
   }
 
   function flush(): ReturnType<T> | undefined {
-    return timeoutId === undefined ? result : trailingEdge(Date.now());
+    if (timeoutId === undefined) {
+      return result;
+    }
+    clearTimeout(timeoutId);
+    timeoutId = undefined;
+    return trailingEdge(Date.now());
+  }
+
+  if (signal && !signal.aborted) {
+    signal.addEventListener('abort', cancel, { once: true });
   }
 
   function debounced(this: any, ...args: Parameters<T>): ReturnType<T> | undefined {
+    if (signal?.aborted) {
+      cancel();
+      return result;
+    }
+
     const time = Date.now();
     const isInvoking = shouldInvoke(time);
 
@@ -122,13 +143,14 @@ export function debounce<T extends AnyFunction>(
       if (timeoutId === undefined) {
         return leadingEdge(lastCallTime);
       }
-      if (maxWait) {
-        timeoutId = setTimeout(timerExpired, wait);
+      if (maxing) {
+        clearTimeout(timeoutId);
+        timeoutId = setTimeout(timerExpired, normalizedWait);
         return invokeFunc(lastCallTime);
       }
     }
     if (timeoutId === undefined) {
-      timeoutId = setTimeout(timerExpired, wait);
+      timeoutId = setTimeout(timerExpired, normalizedWait);
     }
     return result;
   }

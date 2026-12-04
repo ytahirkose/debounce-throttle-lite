@@ -217,12 +217,21 @@ const results = await search('typescript');
 ### `debounce(func, wait, options?)`
 - **func**: Function to debounce
 - **wait**: Delay in milliseconds  
-- **options**: `{ leading?: boolean, trailing?: boolean, maxWait?: number }`
+- **options**: `{ leading?: boolean, trailing?: boolean, maxWait?: number, signal?: AbortSignal }`
 
 ### `throttle(func, wait, options?)`
 - **func**: Function to throttle
 - **wait**: Interval in milliseconds
-- **options**: `{ leading?: boolean, trailing?: boolean }`
+- **options**: `{ leading?: boolean, trailing?: boolean, signal?: AbortSignal }`
+
+### AbortSignal Cancellation
+```javascript
+const controller = new AbortController();
+const search = debounce(fetchResults, 300, { signal: controller.signal });
+
+// Automatically cancels any pending execution
+controller.abort();
+```
 
 ### Returned Function
 - **`.pending`**: Boolean - is function waiting to run?

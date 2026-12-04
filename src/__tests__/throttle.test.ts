@@ -133,7 +133,7 @@ describe('throttle', () => {
     const mockAsyncFn = jest.fn().mockResolvedValue('result');
     const throttledAsyncFn = throttle(mockAsyncFn, 100);
 
-    const promise1 = throttledAsyncFn('first');
+    await throttledAsyncFn('first');
     expect(mockAsyncFn).toHaveBeenCalledTimes(1);
 
     const promise2 = throttledAsyncFn('second');
@@ -174,5 +174,92 @@ describe('throttle', () => {
     jest.advanceTimersByTime(100);
     expect(mockFn).toHaveBeenCalledTimes(2);
     expect(mockFn).toHaveBeenCalledWith('call-9');
+  });
+
+  it('should execute a single call when leading is false and trailing is true', () => {
+    const mockFn = jest.fn();
+    const throttledFn = throttle(mockFn, 100, { leading: false, trailing: true });
+
+    throttledFn('only');
+    expect(mockFn).not.toHaveBeenCalled();
+    expect(throttledFn.pending).toBe(true);
+
+    jest.advanceTimersByTime(100);
+    expect(mockFn).toHaveBeenCalledTimes(1);
+    expect(mockFn).toHaveBeenCalledWith('only');
+    expect(throttledFn.pending).toBe(false);
+
+    // Subsequent call after idle gap also waits for trailing edge
+    throttledFn('next');
+    expect(mockFn).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(100);
+    expect(mockFn).toHaveBeenCalledTimes(2);
+    expect(mockFn).toHaveBeenCalledWith('next');
+  });
+
+  it('should maintain steady wait cadence during continuous calls', () => {
+    const mockFn = jest.fn();
+    const throttledFn = throttle(mockFn, 100);
+
+    throttledFn('t0'); // fires at t=0
+    expect(mockFn).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(40);
+    throttledFn('t40');
+    jest.advanceTimersByTime(40);
+    throttledFn('t80');
+    expect(mockFn).toHaveBeenCalledTimes(1);
+
+    // At t=100 (only 20ms after t=80!), trailing edge must fire
+    jest.advanceTimersByTime(20);
+    expect(mockFn).toHaveBeenCalledTimes(2);
+    expect(mockFn).toHaveBeenLastCalledWith('t80');
+  });
+
+  it('should not double-fire after flush()', () => {
+    const mockFn = jest.fn().mockReturnValue(42);
+    const throttledFn = throttle(mockFn, 100);
+
+    throttledFn('first');
+    throttledFn('second');
+    const flushed = throttledFn.flush();
+
+    expect(flushed).toBe(42);
+    expect(mockFn).toHaveBeenCalledTimes(2);
+    expect(throttledFn.pending).toBe(false);
+
+    jest.advanceTimersByTime(200);
+    expect(mockFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('should preserve this context without bind', () => {
+    const obj = {
+      value: 'ctx-ok',
+      method: function(this: { value: string }) {
+        return this.value;
+      }
+    };
+
+    const holder = {
+      value: obj.value,
+      method: throttle(obj.method, 100)
+    };
+    expect(holder.method()).toBe('ctx-ok');
+  });
+
+  it('should cancel pending execution when AbortSignal aborts', () => {
+    const controller = new AbortController();
+    const mockFn = jest.fn();
+    const throttledFn = throttle(mockFn, 100, { signal: controller.signal });
+
+    throttledFn('first');
+    throttledFn('second');
+    expect(throttledFn.pending).toBe(true);
+
+    controller.abort();
+    expect(throttledFn.pending).toBe(false);
+
+    jest.advanceTimersByTime(200);
+    expect(mockFn).toHaveBeenCalledTimes(1);
   });
 });

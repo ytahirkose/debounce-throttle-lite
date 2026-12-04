@@ -2,34 +2,53 @@ import typescript from '@rollup/plugin-typescript';
 import terser from '@rollup/plugin-terser';
 
 export default [
-  // CommonJS build
+  // ES Module build + declarations
   {
     input: 'src/index.ts',
     output: {
       file: 'dist/index.js',
+      format: 'esm',
+      sourcemap: true
+    },
+    plugins: [
+      typescript({
+        tsconfig: './tsconfig.json',
+        declaration: true,
+        declarationDir: './dist'
+      })
+    ]
+  },
+  // CommonJS build
+  {
+    input: 'src/index.ts',
+    output: {
+      file: 'dist/index.cjs',
       format: 'cjs',
-      exports: 'named'
+      exports: 'named',
+      sourcemap: true
     },
-    plugins: [typescript()]
+    plugins: [
+      typescript({
+        tsconfig: './tsconfig.json',
+        declaration: false
+      })
+    ]
   },
-  // ES Module build
+  // Minified UMD build for browser CDN usage
   {
     input: 'src/index.ts',
     output: {
-      file: 'dist/index.esm.js',
-      format: 'esm'
-    },
-    plugins: [typescript()]
-  },
-  // Minified build
-  {
-    input: 'src/index.ts',
-    output: {
-      file: 'dist/index.min.js',
+      file: 'dist/index.umd.min.js',
       format: 'umd',
       name: 'DebounceThrottle',
       exports: 'named'
     },
-    plugins: [typescript(), terser()]
+    plugins: [
+      typescript({
+        tsconfig: './tsconfig.json',
+        declaration: false
+      }),
+      terser()
+    ]
   }
 ];

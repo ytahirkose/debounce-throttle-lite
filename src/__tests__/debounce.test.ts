@@ -132,20 +132,89 @@ describe('debounce', () => {
     expect(mockAsyncFn).toHaveBeenCalledWith('test');
   });
 
-  it('should preserve this context', () => {
+  it('should preserve this context without bind', () => {
     const mockFn = jest.fn();
     const obj = {
       value: 'test',
-      method: function() {
-        mockFn();
+      method: function(this: { value: string }) {
+        mockFn(this.value);
         return this.value;
       }
     };
 
-    const debouncedMethod = debounce(obj.method.bind(obj), 100);
-    debouncedMethod();
-    
+    const debouncedObj = {
+      value: obj.value,
+      method: debounce(obj.method, 100)
+    };
+    debouncedObj.method();
+
     jest.advanceTimersByTime(100);
-    expect(mockFn).toHaveBeenCalled();
+    expect(mockFn).toHaveBeenCalledWith('test');
+  });
+
+  it('should not double-fire after flush()', () => {
+    const mockFn = jest.fn().mockReturnValue('flushed');
+    const debouncedFn = debounce(mockFn, 100);
+
+    debouncedFn('a');
+    const result = debouncedFn.flush();
+
+    expect(result).toBe('flushed');
+    expect(mockFn).toHaveBeenCalledTimes(1);
+    expect(debouncedFn.pending).toBe(false);
+
+    jest.advanceTimersByTime(200);
+    expect(mockFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('should handle maxWait: 0 without leaking timers', () => {
+    const mockFn = jest.fn();
+    const debouncedFn = debounce(mockFn, 100, { maxWait: 0 });
+
+    debouncedFn('first');
+    debouncedFn('second');
+    jest.advanceTimersByTime(100);
+    expect(mockFn).toHaveBeenCalledTimes(1);
+    expect(mockFn).toHaveBeenCalledWith('second');
+  });
+
+  it('should clamp negative wait to 0', () => {
+    const mockFn = jest.fn();
+    const debouncedFn = debounce(mockFn, -50);
+
+    debouncedFn('x');
+    jest.advanceTimersByTime(0);
+    expect(mockFn).toHaveBeenCalledWith('x');
+  });
+
+  it('should cancel pending execution when AbortSignal aborts', () => {
+    const controller = new AbortController();
+    const mockFn = jest.fn();
+    const debouncedFn = debounce(mockFn, 100, { signal: controller.signal });
+
+    debouncedFn('hello');
+    expect(debouncedFn.pending).toBe(true);
+
+    controller.abort();
+    expect(debouncedFn.pending).toBe(false);
+
+    jest.advanceTimersByTime(200);
+    expect(mockFn).not.toHaveBeenCalled();
+
+    // Calls after abort are ignored
+    debouncedFn('after');
+    jest.advanceTimersByTime(200);
+    expect(mockFn).not.toHaveBeenCalled();
+  });
+
+  it('should ignore calls when passed an already-aborted AbortSignal', () => {
+    const controller = new AbortController();
+    controller.abort();
+    const mockFn = jest.fn();
+    const debouncedFn = debounce(mockFn, 100, { signal: controller.signal });
+
+    debouncedFn('ignored');
+    jest.advanceTimersByTime(100);
+    expect(mockFn).not.toHaveBeenCalled();
   });
 });

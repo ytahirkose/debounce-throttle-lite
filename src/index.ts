@@ -1,14 +1,15 @@
 /**
- * debounce-throttle
- * 
+ * debounce-throttle-lite
+ *
  * Lightweight debounce and throttle utilities with TypeScript support
- * 
+ *
  * @author Yasar Tahir Kose
- * @version 1.0.0
  */
 
-export { debounce } from './debounce';
-export { throttle } from './throttle';
+import { debounce } from './debounce';
+import { throttle } from './throttle';
+
+export { debounce, throttle };
 export type {
   DebounceOptions,
   ThrottleOptions,
@@ -16,8 +17,7 @@ export type {
   AnyFunction
 } from './types';
 
-// Default export for convenience
 export default {
-  debounce: require('./debounce').debounce,
-  throttle: require('./throttle').throttle
+  debounce,
+  throttle
 };
