@@ -99,20 +99,23 @@ export function throttle<T extends AnyFunction>(
     const elapsed = lastInvokeTime === undefined ? normalizedWait : now - lastInvokeTime;
     const remaining = normalizedWait - elapsed;
 
-    lastArgs = args;
-    lastThis = this;
-
     if (leading && (remaining <= 0 || remaining > normalizedWait)) {
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
         timeoutId = undefined;
       }
+      lastArgs = args;
+      lastThis = this;
       return invokeFunc(now);
     }
 
-    if (timeoutId === undefined && trailing) {
-      const delay = remaining <= 0 || remaining > normalizedWait ? normalizedWait : remaining;
-      timeoutId = setTimeout(timerExpired, delay);
+    if (trailing) {
+      lastArgs = args;
+      lastThis = this;
+      if (timeoutId === undefined) {
+        const delay = remaining <= 0 || remaining > normalizedWait ? normalizedWait : remaining;
+        timeoutId = setTimeout(timerExpired, delay);
+      }
     }
 
     return result;

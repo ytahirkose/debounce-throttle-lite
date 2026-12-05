@@ -261,5 +261,24 @@ describe('throttle', () => {
 
     jest.advanceTimersByTime(200);
     expect(mockFn).toHaveBeenCalledTimes(1);
+
+    // Subsequent calls after abort are ignored
+    throttledFn('after');
+    jest.advanceTimersByTime(200);
+    expect(mockFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('should support leading: true with trailing: false without pending or flushing dropped calls', () => {
+    const mockFn = jest.fn();
+    const throttledFn = throttle(mockFn, 100, { leading: true, trailing: false });
+
+    throttledFn('first');
+    throttledFn('dropped');
+    expect(mockFn).toHaveBeenCalledTimes(1);
+    expect(throttledFn.pending).toBe(false);
+
+    throttledFn.flush();
+    jest.advanceTimersByTime(100);
+    expect(mockFn).toHaveBeenCalledTimes(1);
   });
 });

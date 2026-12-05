@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>debounce-throttle-lite v1.2.0 — Live 3-Lane Execution Timeline</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #121933;
+      --surface-2: #182244;
+      --border: #26335e;
+      --text: #e8eeff;
+      --muted: #98a8d8;
+      --raw: #38bdf8;
+      --debounce: #34d399;
+      --throttle: #a78bfa;
+      --warn: #fbbf24;
+      --danger: #fb7185;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top left, #172347 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 56px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.85rem; letter-spacing: -0.02em; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 0.96rem; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--raw);
+      text-decoration: none;
+    }
+    .badge.ok { color: var(--debounce); border-color: rgba(52, 211, 153, 0.35); }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    input[type="text"] {
+      width: 100%;
+      padding: 11px 14px;
+      background: #0b1124;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-size: 0.96rem;
+      margin-bottom: 12px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--raw); }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 9px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+    button:hover { border-color: var(--raw); background: #21305f; }
+    button:active { transform: translateY(1px); }
+    button.primary {
+      background: linear-gradient(135deg, #0284c7, #6366f1);
+      border-color: transparent;
+    }
+    button.amber { border-color: rgba(251, 191, 36, 0.45); color: #fde68a; }
+    button.danger { border-color: rgba(251, 113, 133, 0.5); color: #fecdd3; }
+    .slider-row {
+      display: grid;
+      grid-template-columns: 125px 1fr 72px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      font-size: 0.88rem;
+    }
+    .slider-val {
+      font-family: var(--mono);
+      text-align: right;
+      color: var(--raw);
+      font-weight: 700;
+    }
+    .toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 8px;
+      font-size: 0.88rem;
+    }
+    label.check {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+    }
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .stat .label {
+      font-size: 0.74rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .stat .val {
+      font-family: var(--mono);
+      font-size: 1.35rem;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .pending-pill {
+      display: inline-block;
+      margin-top: 4px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #0d142a;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pending-pill.active {
+      color: var(--warn);
+      border-color: rgba(251, 191, 36, 0.55);
+      background: rgba(251, 191, 36, 0.12);
+    }
+    .timeline-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .lane {
+      display: grid;
+      grid-template-columns: 150px 1fr;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .lane:last-child { margin-bottom: 0; }
+    .lane-label {
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+    .track {
+      position: relative;
+      height: 38px;
+      background: #0b1124;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .dot {
+      position: absolute;
+      top: 7px;
+      width: 8px;
+      height: 22px;
+      border-radius: 4px;
+      transform: translateX(-50%);
+    }
+    .dot.raw { background: var(--raw); }
+    .dot.debounce { background: var(--debounce); }
+    .dot.throttle { background: var(--throttle); }
+    .dot.ctrl {
+      width: 3px;
+      top: 2px;
+      height: 32px;
+      background: var(--danger);
+      opacity: 0.85;
+    }
+    .log-box {
+      background: #0b1022;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      max-height: 170px;
+      overflow-y: auto;
+      color: var(--muted);
+    }
+    .log-item { margin: 2px 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>debounce-throttle-lite v1.2.0</h1>
+        <p class="subtitle">Interactive 3-lane execution timeline comparing Raw Calls vs Debounced Calls vs Throttled Calls</p>
+      </div>
+      <div class="badges">
+        <span id="runtime-badge" class="badge">Loading module…</span>
+        <a class="badge" href="https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md" target="_blank" rel="noreferrer">Docs &amp; Guide ↗</a>
+        <a class="badge" href="https://github.com/ytahirkose/debounce-throttle-lite" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Trigger Events &amp; Lifecycle Controls</h2>
+        <input id="type-box" type="text" placeholder="Type rapidly here to watch Debounce vs Throttle in real time..." />
+        <div class="btn-row" style="margin-bottom: 10px;">
+          <button id="btn-trigger" class="primary">Trigger Single Call</button>
+          <button id="btn-burst">Rapid Burst (12× @ 60ms)</button>
+          <button id="btn-clear">Reset All</button>
+        </div>
+        <div class="btn-row">
+          <button id="btn-flush" class="amber">Flush()</button>
+          <button id="btn-cancel" class="amber">Cancel()</button>
+          <button id="btn-abort" class="danger">AbortController.abort()</button>
+          <button id="btn-reset-signal">Reset Signal</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Timing &amp; Edge Options</h2>
+        <div class="slider-row">
+          <label for="wait-slider">wait (ms)</label>
+          <input id="wait-slider" type="range" min="50" max="1500" step="50" value="350" />
+          <span class="slider-val" id="wait-val">350ms</span>
+        </div>
+        <div class="slider-row">
+          <label for="maxwait-slider">maxWait (ms)</label>
+          <input id="maxwait-slider" type="range" min="0" max="2000" step="100" value="900" />
+          <span class="slider-val" id="maxwait-val">900ms</span>
+        </div>
+        <div class="toggles">
+          <label class="check"><input id="opt-leading" type="checkbox" /> <code>leading</code> (debounce &amp; throttle)</label>
+          <label class="check"><input id="opt-trailing" type="checkbox" checked /> <code>trailing</code></label>
+        </div>
+        <p class="subtitle" style="margin-top: 10px; font-size: 0.82rem;">
+          Tip: Set <code>maxWait = 0</code> to disable maxWait on <code>debounce()</code>.
+        </p>
+      </section>
+    </div>
+
+    <div class="status-grid">
+      <div class="stat">
+        <div class="label">Raw Calls</div>
+        <div class="val" id="count-raw" style="color: var(--raw);">0</div>
+        <span class="pending-pill" id="last-payload">payload: —</span>
+      </div>
+      <div class="stat">
+        <div class="label">Debounced Runs</div>
+        <div class="val" id="count-deb" style="color: var(--debounce);">0</div>
+        <span class="pending-pill" id="pending-deb">debounced.pending: false</span>
+      </div>
+      <div class="stat">
+        <div class="label">Throttled Runs</div>
+        <div class="val" id="count-thr" style="color: var(--throttle);">0</div>
+        <span class="pending-pill" id="pending-thr">throttled.pending: false</span>
+      </div>
+      <div class="stat">
+        <div class="label">AbortSignal</div>
+        <div class="val" id="signal-state" style="color: var(--debounce); font-size: 1.05rem;">active</div>
+        <span class="pending-pill" id="reduction-stat">saved: 0%</span>
+      </div>
+    </div>
+
+    <section class="timeline-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h2 style="margin:0; font-size:1.05rem;">3-Lane Live Execution Timeline (last 8s window → now at right)</h2>
+        <span class="subtitle" style="font-size:0.8rem;">Red ticks = Flush / Cancel / Abort</span>
+      </div>
+
+      <div class="lane">
+        <span class="lane-label" style="color: var(--raw);">Raw Input</span>
+        <div class="track" id="lane-raw"></div>
+      </div>
+      <div class="lane">
+        <span class="lane-label" style="color: var(--debounce);">Debounced</span>
+        <div class="track" id="lane-deb"></div>
+      </div>
+      <div class="lane">
+        <span class="lane-label" style="color: var(--throttle);">Throttled</span>
+        <div class="track" id="lane-thr"></div>
+      </div>
+    </section>
+
+    <div class="log-box" id="event-log">
+      <div class="log-item">Ready — type into the box or click Burst to watch debounce vs throttle execution.</div>
+    </div>
+  </div>
+
+  <script type="module">
+    const badgeEl = document.getElementById('runtime-badge');
+
+    async function loadModule() {
+      const candidates = [
+        { label: './dist/index.js', path: './dist/index.js' },
+        { label: '../dist/index.js', path: '../dist/index.js' },
+        { label: 'esm.sh/debounce-throttle-lite@1.2.0', path: 'https://esm.sh/debounce-throttle-lite@1.2.0' }
+      ];
+      for (const c of candidates) {
+        try {
+          const mod = await import(c.path);
+          if (typeof mod.debounce === 'function' && typeof mod.throttle === 'function') {
+            return { source: c.label, debounce: mod.debounce, throttle: mod.throttle };
+          }
+        } catch {
+          // Try next fallback
+        }
+      }
+
+      // Inline fallback mirroring debounce-throttle-lite 1.2.0
+      function fallbackDebounce(func, wait, options = {}) {
+        const w = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+        const { leading = false, trailing = true, maxWait, signal } = options;
+        const maxing = maxWait !== undefined;
+        const mw = maxing ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, w) : 0;
+        let tid, lct, lit = 0, la, lt, res;
+        const inv = (t) => { const a = la, c = lt; la = lt = undefined; lit = t; res = func.apply(c, a); return res; };
+        const rw = (t) => Math.max(0, maxing ? Math.min(w - (t - (lct ?? 0)), mw - (t - lit)) : w - (t - (lct ?? 0)));
+        const si = (t) => lct === undefined || t - lct >= w || t - lct < 0 || (maxing && t - lit >= mw);
+        const te = (t) => { tid = undefined; if (trailing && la !== undefined) return inv(t); la = lt = undefined; return res; };
+        const exp = () => { const t = Date.now(); if (si(t)) return te(t); tid = setTimeout(exp, rw(t)); };
+        const cancel = () => { if (tid !== undefined) clearTimeout(tid); lit = 0; lct = la = lt = tid = undefined; };
+        const flush = () => { if (tid === undefined) return res; clearTimeout(tid); tid = undefined; return te(Date.now()); };
+        if (signal && !signal.aborted) signal.addEventListener('abort', cancel, { once: true });
+        function fn(...args) {
+          if (signal?.aborted) { cancel(); return res; }
+          const t = Date.now(), nowInv = si(t);
+          la = args; lt = this; lct = t;
+          if (nowInv) {
+            if (tid === undefined) { lit = t; tid = setTimeout(exp, w); return leading ? inv(t) : res; }
+            if (maxing) { clearTimeout(tid); tid = setTimeout(exp, w); return inv(t); }
+          }
+          if (tid === undefined) tid = setTimeout(exp, w);
+          return res;
+        }
+        fn.cancel = cancel; fn.flush = flush;
+        Object.defineProperty(fn, 'pending', { get: () => tid !== undefined });
+        return fn;
+      }
+
+      function fallbackThrottle(func, wait, options = {}) {
+        const w = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+        const { leading = true, trailing = true, signal } = options;
+        let tid, lit, la, lt, res;
+        const inv = (t) => { const a = la, c = lt; la = lt = undefined; lit = t; res = func.apply(c, a); return res; };
+        const cancel = () => { if (tid !== undefined) clearTimeout(tid); tid = lit = la = lt = undefined; };
+        const flush = () => { if (tid === undefined) return res; clearTimeout(tid); tid = undefined; if (trailing && la !== undefined) return inv(Date.now()); la = lt = undefined; return res; };
+        const exp = () => { tid = undefined; if (trailing && la !== undefined) inv(Date.now()); else { la = lt = undefined; } };
+        if (signal && !signal.aborted) signal.addEventListener('abort', cancel, { once: true });
+        function fn(...args) {
+          if (signal?.aborted) { cancel(); return res; }
+          if (!leading && !trailing) return res;
+          const now = Date.now();
+          if (lit === undefined && !leading) lit = now;
+          const rem = w - (lit === undefined ? w : now - lit);
+          if (leading && (rem <= 0 || rem > w)) {
+            if (tid !== undefined) { clearTimeout(tid); tid = undefined; }
+            la = args; lt = this; return inv(now);
+          }
+          if (trailing) {
+            la = args; lt = this;
+            if (tid === undefined) tid = setTimeout(exp, rem <= 0 || rem > w ? w : rem);
+          }
+          return res;
+        }
+        fn.cancel = cancel; fn.flush = flush;
+        Object.defineProperty(fn, 'pending', { get: () => tid !== undefined });
+        return fn;
+      }
+
+      return { source: 'inline fallback', debounce: fallbackDebounce, throttle: fallbackThrottle };
+    }
+
+    const { source, debounce, throttle } = await loadModule();
+    badgeEl.textContent = `Loaded: ${source}`;
+    badgeEl.classList.add('ok');
+
+    const WINDOW_MS = 8000;
+    const events = { raw: [], debounce: [], throttle: [] };
+    let counts = { raw: 0, debounce: 0, throttle: 0 };
+    let controller = new AbortController();
+    let burstTimer = null;
+    let debouncedFn;
+    let throttledFn;
+
+    const waitSlider = document.getElementById('wait-slider');
+    const maxWaitSlider = document.getElementById('maxwait-slider');
+    const leadingCheck = document.getElementById('opt-leading');
+    const trailingCheck = document.getElementById('opt-trailing');
+
+    function log(msg, color = 'var(--muted)') {
+      const box = document.getElementById('event-log');
+      const div = document.createElement('div');
+      div.className = 'log-item';
+      div.style.color = color;
+      div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      box.prepend(div);
+      while (box.children.length > 40) box.lastChild.remove();
+    }
+
+    function rebuildWrappers() {
+      debouncedFn?.cancel();
+      throttledFn?.cancel();
+
+      const wait = Number(waitSlider.value);
+      const maxWait = Number(maxWaitSlider.value);
+      const leading = leadingCheck.checked;
+      const trailing = trailingCheck.checked;
+
+      document.getElementById('wait-val').textContent = `${wait}ms`;
+      document.getElementById('maxwait-val').textContent = maxWait > 0 ? `${maxWait}ms` : 'off';
+
+      debouncedFn = debounce(
+        (payload) => {
+          counts.debounce++;
+          events.debounce.push({ ts: performance.now(), kind: 'debounce' });
+          log(`DEBOUNCE executed → "${payload}"`, 'var(--debounce)');
+        },
+        wait,
+        {
+          leading,
+          trailing,
+          ...(maxWait > 0 ? { maxWait } : {}),
+          signal: controller.signal
+        }
+      );
+
+      throttledFn = throttle(
+        (payload) => {
+          counts.throttle++;
+          events.throttle.push({ ts: performance.now(), kind: 'throttle' });
+          log(`THROTTLE executed → "${payload}"`, 'var(--throttle)');
+        },
+        wait,
+        {
+          leading,
+          trailing,
+          signal: controller.signal
+        }
+      );
+    }
+
+    function trigger(payload) {
+      counts.raw++;
+      events.raw.push({ ts: performance.now(), kind: 'raw' });
+      document.getElementById('last-payload').textContent = `payload: ${payload}`;
+      debouncedFn(payload);
+      throttledFn(payload);
+    }
+
+    rebuildWrappers();
+
+    [waitSlider, maxWaitSlider, leadingCheck, trailingCheck].forEach((el) => {
+      el.addEventListener('input', rebuildWrappers);
+      el.addEventListener('change', rebuildWrappers);
+    });
+
+    document.getElementById('type-box').addEventListener('input', (e) => {
+      trigger(e.target.value || '(empty)');
+    });
+
+    document.getElementById('btn-trigger').addEventListener('click', () => {
+      trigger(`click#${counts.raw + 1}`);
+    });
+
+    document.getElementById('btn-burst').addEventListener('click', () => {
+      if (burstTimer) clearInterval(burstTimer);
+      let step = 0;
+      log('Starting 12× burst @ 60ms interval...', 'var(--raw)');
+      burstTimer = setInterval(() => {
+        step++;
+        trigger(`burst-${step}`);
+        if (step >= 12) {
+          clearInterval(burstTimer);
+          burstTimer = null;
+        }
+      }, 60);
+    });
+
+    document.getElementById('btn-flush').addEventListener('click', () => {
+      const ts = performance.now();
+      events.debounce.push({ ts, kind: 'ctrl' });
+      events.throttle.push({ ts, kind: 'ctrl' });
+      debouncedFn.flush();
+      throttledFn.flush();
+      log('Called .flush() on debounced & throttled wrappers', 'var(--warn)');
+    });
+
+    document.getElementById('btn-cancel').addEventListener('click', () => {
+      const ts = performance.now();
+      events.debounce.push({ ts, kind: 'ctrl' });
+      events.throttle.push({ ts, kind: 'ctrl' });
+      debouncedFn.cancel();
+      throttledFn.cancel();
+      log('Called .cancel() — pending timers cleared', 'var(--danger)');
+    });
+
+    document.getElementById('btn-abort').addEventListener('click', () => {
+      const ts = performance.now();
+      events.debounce.push({ ts, kind: 'ctrl' });
+      events.throttle.push({ ts, kind: 'ctrl' });
+      controller.abort();
+      log('AbortController.abort() fired — pending & future calls ignored until Reset Signal', 'var(--danger)');
+    });
+
+    document.getElementById('btn-reset-signal').addEventListener('click', () => {
+      controller = new AbortController();
+      rebuildWrappers();
+      log('Created fresh AbortController and re-bound wrappers', 'var(--debounce)');
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', () => {
+      if (burstTimer) clearInterval(burstTimer);
+      counts = { raw: 0, debounce: 0, throttle: 0 };
+      events.raw = [];
+      events.debounce = [];
+      events.throttle = [];
+      controller = new AbortController();
+      document.getElementById('type-box').value = '';
+      document.getElementById('last-payload').textContent = 'payload: —';
+      rebuildWrappers();
+      log('Timeline & counters reset');
+    });
+
+    function renderLane(elId, list, now) {
+      const lane = document.getElementById(elId);
+      while (list.length > 0 && now - list[0].ts > WINDOW_MS) list.shift();
+      lane.innerHTML = '';
+      for (const ev of list) {
+        const pct = Math.max(0, Math.min(100, (1 - (now - ev.ts) / WINDOW_MS) * 100));
+        const dot = document.createElement('div');
+        dot.className = `dot ${ev.kind}`;
+        dot.style.left = `${pct}%`;
+        lane.appendChild(dot);
+      }
+    }
+
+    function frame() {
+      const now = performance.now();
+      renderLane('lane-raw', events.raw, now);
+      renderLane('lane-deb', events.debounce, now);
+      renderLane('lane-thr', events.throttle, now);
+
+      document.getElementById('count-raw').textContent = String(counts.raw);
+      document.getElementById('count-deb').textContent = String(counts.debounce);
+      document.getElementById('count-thr').textContent = String(counts.throttle);
+
+      const debPend = Boolean(debouncedFn?.pending);
+      const thrPend = Boolean(throttledFn?.pending);
+
+      const debEl = document.getElementById('pending-deb');
+      debEl.textContent = `debounced.pending: ${debPend}`;
+      debEl.classList.toggle('active', debPend);
+
+      const thrEl = document.getElementById('pending-thr');
+      thrEl.textContent = `throttled.pending: ${thrPend}`;
+      thrEl.classList.toggle('active', thrPend);
+
+      const sigEl = document.getElementById('signal-state');
+      if (controller.signal.aborted) {
+        sigEl.textContent = 'aborted';
+        sigEl.style.color = 'var(--danger)';
+      } else {
+        sigEl.textContent = 'active';
+        sigEl.style.color = 'var(--debounce)';
+      }
+
+      const saved = counts.raw === 0 ? 0 : Math.max(0, Math.round(((counts.raw - counts.debounce) / counts.raw) * 100));
+      document.getElementById('reduction-stat').textContent = `debounce saved: ${saved}%`;
+
+      requestAnimationFrame(frame);
+    }
+
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

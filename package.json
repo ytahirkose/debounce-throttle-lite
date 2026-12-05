@@ -1,6 +1,6 @@
 {
   "name": "debounce-throttle-lite",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Lightweight debounce and throttle utilities with TypeScript support",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -30,7 +30,7 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "lint": "eslint src/**/*.ts",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "keywords": [
     "debounce",
@@ -60,10 +60,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/ytahirkose/debounce-throttle-lite.git"
+    "url": "git+https://github.com/ytahirkose/debounce-throttle-lite.git"
   },
   "bugs": {
     "url": "https://github.com/ytahirkose/debounce-throttle-lite/issues"
   },
-  "homepage": "https://github.com/ytahirkose/debounce-throttle-lite#readme"
+  "homepage": "https://ytahirkose.github.io/debounce-throttle-lite/"
 }

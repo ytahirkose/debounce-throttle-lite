@@ -217,4 +217,25 @@ describe('debounce', () => {
     jest.advanceTimersByTime(100);
     expect(mockFn).not.toHaveBeenCalled();
   });
+
+  it('should execute leading once for single call and leading+trailing for burst when both are true', () => {
+    const mockFn = jest.fn();
+    const debouncedFn = debounce(mockFn, 100, { leading: true, trailing: true });
+
+    debouncedFn('only');
+    expect(mockFn).toHaveBeenCalledTimes(1);
+    expect(mockFn).toHaveBeenCalledWith('only');
+
+    jest.advanceTimersByTime(100);
+    expect(mockFn).toHaveBeenCalledTimes(1);
+
+    debouncedFn('first');
+    debouncedFn('second');
+    expect(mockFn).toHaveBeenCalledTimes(2);
+    expect(mockFn).toHaveBeenLastCalledWith('first');
+
+    jest.advanceTimersByTime(100);
+    expect(mockFn).toHaveBeenCalledTimes(3);
+    expect(mockFn).toHaveBeenLastCalledWith('second');
+  });
 });
