@@ -26,6 +26,13 @@ yarn add debounce-throttle-lite
 - **Best for:** Search inputs, form validation, autosave, resize completion.
 - Supports `maxWait` to guarantee execution during continuous bursts.
 
+### Async Race-Safe Debounce (`asyncDebounce(fn, wait, options?)`)
+**"Debounce async work AND abort stale queued or in-flight requests automatically."**
+- **Best for:** Live autocomplete / typeahead search, remote filter queries, AI streaming prompts, async form validation.
+- Passes a fresh `AbortSignal` as the first argument to `fn(signal, ...args)`.
+- Whenever a newer call arrives (or `.cancel()` / external `options.signal` fires), any queued timer AND any currently in-flight `AbortController` are immediately aborted with `AbortError`, preventing slow earlier responses from overwriting faster newer responses.
+- Pre-attaches internal rejection guards on aborted promises so unawaited fire-and-forget calls (`search('r'); search('re'); await search('react')`) never crash Node/browsers with `UnhandledPromiseRejection`, while explicitly awaited callers still receive `AbortError` cleanly (or set `onAbort: 'ignore'`).
+
 ### Throttle (`throttle(fn, wait, options?)`)
 **"Run at most once every `wait` milliseconds."**
 - **Best for:** Scroll listeners, mousemove/pointer tracking, rate-limited button clicks, telemetry sampling.
@@ -190,6 +197,44 @@ const result = save.flush();
 
 // Or discard pending invocation completely
 save.cancel();
+```
+
+### `asyncDebounce` Race-Safe Typeahead Recipe
+
+```ts
+import { asyncDebounce } from 'debounce-throttle-lite';
+
+const controller = new AbortController();
+
+const fetchSuggestions = asyncDebounce(
+  async (signal: AbortSignal, query: string) => {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as string[];
+  },
+  250,
+  {
+    maxWait: 1000,
+    signal: controller.signal,
+    onAbort: 'reject' // default; or 'ignore' to leave superseded promises unsettled
+  }
+);
+
+// Even if 're' takes 900ms and 'react' takes 150ms:
+// calling fetchSuggestions('react') immediately aborts 're' via `signal`!
+input.addEventListener('input', async (e) => {
+  try {
+    const items = await fetchSuggestions((e.target as HTMLInputElement).value);
+    renderResults(items);
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') throw err;
+  }
+});
+
+// Control API on asyncDebounce:
+console.log(fetchSuggestions.pending()); // true while queued OR in-flight (method!)
+await fetchSuggestions.flush();          // runs queued work immediately (or awaits in-flight)
+fetchSuggestions.cancel();               // clears timer AND aborts in-flight AbortController
 ```
 
 ### `AbortSignal` Lifecycle

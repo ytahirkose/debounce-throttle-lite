@@ -8,16 +8,20 @@
 
 import { debounce } from './debounce';
 import { throttle } from './throttle';
+import { asyncDebounce } from './asyncDebounce';
 
-export { debounce, throttle };
+export { debounce, throttle, asyncDebounce };
 export type {
   DebounceOptions,
   ThrottleOptions,
   DebouncedThrottledFunction,
+  AsyncDebounceOptions,
+  AsyncDebouncedFunction,
   AnyFunction
 } from './types';
 
 export default {
   debounce,
-  throttle
+  throttle,
+  asyncDebounce
 };
