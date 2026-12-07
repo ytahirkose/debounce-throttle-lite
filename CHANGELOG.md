@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 - 2026-12-07
+
+### Features
+- **`asyncThrottle(fn, wait, options?)`:** Added race-safe throttled async execution passing an `AbortSignal` to `fn`, supporting `leading` (default `true`), `trailing` (default `true`), `signal`, `onAbort` (`'reject' | 'ignore'`), `.cancel()`, `.flush()`, `.pending()`, `.dispose()`, and `[Symbol.dispose]`.
+- **`rafThrottle(func, options?)`:** Added animation-frame throttling synchronized with `requestAnimationFrame` (and automatic `setTimeout(..., 16)` fallback in SSR/Node), exposing `.cancel()`, `.flush()`, `.pending`, `.dispose()`, and `[Symbol.dispose]`.
+- **`keyedDebounce(func, wait, options)`:** Added per-key debouncing with independent timers, automatic `Map` cleanup after firing/cancelling/flushing (`readonly size`), optional `maxKeys` LRU eviction, `cancel(key?)`, `flush(key?)`, `pending(key?)`, `.dispose()`, and `[Symbol.dispose]`.
+- **`dispose()` & `[Symbol.dispose]`:** Added explicit `.dispose()` (and optional `Symbol.dispose`) across `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `rafThrottle`, and `keyedDebounce`.
+
+### Fixes
+- **AbortSignal Listener Leak Fix:** Stored a named `onSignalAbort` handler and detached it via `signal.removeEventListener('abort', onSignalAbort)` inside `dispose()`, while keeping `cancel()` reusable across subsequent invocations when the signal has not aborted.
+
 ## 1.3.0 - 2026-12-05
 
 ### Features

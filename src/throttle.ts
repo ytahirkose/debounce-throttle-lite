@@ -1,4 +1,5 @@
 import { AnyFunction, ThrottleOptions, DebouncedThrottledFunction } from './types';
+import { attachDispose } from './utils';
 
 /**
  * Creates a throttled function that only invokes func at most once per every wait milliseconds.
@@ -77,8 +78,19 @@ export function throttle<T extends AnyFunction>(
     return result;
   }
 
+  const onSignalAbort = (): void => {
+    cancel();
+  };
+
   if (signal && !signal.aborted) {
-    signal.addEventListener('abort', cancel, { once: true });
+    signal.addEventListener('abort', onSignalAbort, { once: true });
+  }
+
+  function dispose(): void {
+    cancel();
+    if (signal) {
+      signal.removeEventListener('abort', onSignalAbort);
+    }
   }
 
   function throttled(this: any, ...args: Parameters<T>): ReturnType<T> | undefined {
@@ -123,9 +135,10 @@ export function throttle<T extends AnyFunction>(
 
   throttled.cancel = cancel;
   throttled.flush = flush;
+  throttled.dispose = dispose;
   Object.defineProperty(throttled, 'pending', {
     get: () => timeoutId !== undefined
   });
 
-  return throttled as DebouncedThrottledFunction<T>;
+  return attachDispose(throttled as DebouncedThrottledFunction<T>);
 }

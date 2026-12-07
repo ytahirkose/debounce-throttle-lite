@@ -9,19 +9,38 @@
 import { debounce } from './debounce';
 import { throttle } from './throttle';
 import { asyncDebounce } from './asyncDebounce';
+import { asyncThrottle } from './asyncThrottle';
+import { rafThrottle } from './rafThrottle';
+import { keyedDebounce } from './keyedDebounce';
 
-export { debounce, throttle, asyncDebounce };
+export {
+  debounce,
+  throttle,
+  asyncDebounce,
+  asyncThrottle,
+  rafThrottle,
+  keyedDebounce
+};
 export type {
   DebounceOptions,
   ThrottleOptions,
   DebouncedThrottledFunction,
   AsyncDebounceOptions,
   AsyncDebouncedFunction,
+  AsyncThrottleOptions,
+  AsyncThrottledFunction,
+  RafThrottleOptions,
+  RafThrottledFunction,
+  KeyedDebounceOptions,
+  KeyedDebouncedFunction,
   AnyFunction
 } from './types';
 
 export default {
   debounce,
   throttle,
-  asyncDebounce
+  asyncDebounce,
+  asyncThrottle,
+  rafThrottle,
+  keyedDebounce
 };

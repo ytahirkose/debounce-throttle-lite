@@ -1,4 +1,5 @@
 import { AnyFunction, DebounceOptions, DebouncedThrottledFunction } from './types';
+import { attachDispose } from './utils';
 
 /**
  * Creates a debounced function that delays invoking func until after wait milliseconds
@@ -122,8 +123,19 @@ export function debounce<T extends AnyFunction>(
     return trailingEdge(Date.now());
   }
 
+  const onSignalAbort = (): void => {
+    cancel();
+  };
+
   if (signal && !signal.aborted) {
-    signal.addEventListener('abort', cancel, { once: true });
+    signal.addEventListener('abort', onSignalAbort, { once: true });
+  }
+
+  function dispose(): void {
+    cancel();
+    if (signal) {
+      signal.removeEventListener('abort', onSignalAbort);
+    }
   }
 
   function debounced(this: any, ...args: Parameters<T>): ReturnType<T> | undefined {
@@ -157,9 +169,10 @@ export function debounce<T extends AnyFunction>(
 
   debounced.cancel = cancel;
   debounced.flush = flush;
+  debounced.dispose = dispose;
   Object.defineProperty(debounced, 'pending', {
     get: () => timeoutId !== undefined
   });
 
-  return debounced as DebouncedThrottledFunction<T>;
+  return attachDispose(debounced as DebouncedThrottledFunction<T>);
 }

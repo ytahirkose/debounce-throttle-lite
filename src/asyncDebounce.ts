@@ -1,11 +1,12 @@
 import type { AsyncDebouncedFunction, AsyncDebounceOptions } from './types';
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-  settled: boolean;
-}
+import {
+  type Deferred,
+  attachDispose,
+  createAbortError,
+  createDeferred,
+  settleAbortedDeferred,
+  toAbortError
+} from './utils';
 
 interface QueuedCall<TArgs extends unknown[], TResult> {
   args: TArgs;
@@ -16,50 +17,6 @@ interface QueuedCall<TArgs extends unknown[], TResult> {
 interface InFlightCall<TResult> {
   controller: AbortController;
   deferred: Deferred<TResult>;
-}
-
-function createAbortError(message = 'Aborted'): Error {
-  const err = new Error(message);
-  err.name = 'AbortError';
-  return err;
-}
-
-function toAbortError(reason: unknown, fallbackMessage: string): Error {
-  if (reason instanceof Error) {
-    return reason;
-  }
-  if (typeof reason === 'string' && reason.length > 0) {
-    return createAbortError(reason);
-  }
-  return createAbortError(fallbackMessage);
-}
-
-function createDeferred<T>(): Deferred<T> {
-  let resolveFn!: (value: T) => void;
-  let rejectFn!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolveFn = res;
-    rejectFn = rej;
-  });
-
-  const deferred: Deferred<T> = {
-    promise,
-    settled: false,
-    resolve(value: T) {
-      if (!deferred.settled) {
-        deferred.settled = true;
-        resolveFn(value);
-      }
-    },
-    reject(error: unknown) {
-      if (!deferred.settled) {
-        deferred.settled = true;
-        rejectFn(error);
-      }
-    }
-  };
-
-  return deferred;
 }
 
 /**
@@ -94,15 +51,7 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   let lastResult: TResult | undefined;
 
   function settleAborted(deferred: Deferred<TResult>, error: Error): void {
-    if (deferred.settled) return;
-    if (onAbort === 'ignore') {
-      deferred.settled = true;
-      return;
-    }
-    // Pre-attach a noop catch branch so unawaited intermediate keystroke calls do not
-    // cause UnhandledPromiseRejection crashes, while awaited/.catch() callers still reject.
-    deferred.promise.catch(() => {});
-    deferred.reject(error);
+    settleAbortedDeferred(deferred, error, onAbort);
   }
 
   function abortQueued(error: Error): void {
@@ -241,8 +190,19 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     return queued !== undefined || inFlight !== undefined;
   }
 
+  const onSignalAbort = (): void => {
+    cancel(signal?.reason);
+  };
+
   if (signal && !signal.aborted) {
-    signal.addEventListener('abort', () => cancel(signal.reason), { once: true });
+    signal.addEventListener('abort', onSignalAbort, { once: true });
+  }
+
+  function dispose(): void {
+    cancel();
+    if (signal) {
+      signal.removeEventListener('abort', onSignalAbort);
+    }
   }
 
   function debounced(this: unknown, ...args: TArgs): Promise<TResult> {
@@ -306,6 +266,7 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   debounced.cancel = cancel;
   debounced.flush = flush;
   debounced.pending = pending;
+  debounced.dispose = dispose;
 
-  return debounced;
+  return attachDispose(debounced);
 }

@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/LICENSE)
 
-Tiny, zero-dependency TypeScript `debounce`, `asyncDebounce`, and `throttle` utilities (~1 KB gzipped) with race-condition `AbortController` cancellation, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, and `AbortSignal` support.
+Tiny, zero-dependency TypeScript `debounce`, `asyncDebounce`, `throttle`, `asyncThrottle`, `rafThrottle`, and `keyedDebounce` utilities (~1.5 KB gzipped) with race-condition `AbortController` cancellation, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `AbortSignal` support.
 
 **[Live Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)** · **[Full Guide →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md)** · **[Changelog →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/CHANGELOG.md)**
 
@@ -50,10 +50,13 @@ controller.abort();                   // aborts all pending & in-flight work
 | Export / Member | Signature / Type | Description |
 |-----------------|------------------|-------------|
 | `asyncDebounce(fn, wait, opts?)` | `fn(signal, ...args) => Promise<R>` | Race-safe async debounce aborting stale queued & in-flight `AbortController`s |
+| `asyncThrottle(fn, wait, opts?)` | `fn(signal, ...args) => Promise<R>` | Race-safe async throttle (`leading`, `trailing`, `onAbort`, `signal`) |
 | `debounce(fn, wait, opts?)` | `opts?: { leading?, trailing?, maxWait?, signal? }` | Delays execution until `wait` ms after last call |
 | `throttle(fn, wait, opts?)` | `opts?: { leading?, trailing?, signal? }` | Limits execution to at most once per `wait` ms |
-| `.pending` / `.pending()` | `boolean` / `() => boolean` | Sync property on `debounce`/`throttle`; method on `asyncDebounce` |
-| `.flush()` / `.cancel()` | Control methods | Immediately executes pending work or cancels timers & active signals |
+| `rafThrottle(fn, opts?)` | `opts?: { signal? }` | Coalesces calls once per `requestAnimationFrame` (`setTimeout(..., 16)` fallback) |
+| `keyedDebounce(fn, wait, opts)` | `opts: { getKey, maxKeys?, ...DebounceOptions }` | Per-key debounce with auto-GC `Map` (`size === 0` after settle) & `maxKeys` eviction |
+| `.pending` / `.pending(key?)` | `boolean` / `() => boolean` | Sync property on `debounce`/`throttle`/`rafThrottle`; method on async & keyed variants |
+| `.flush()` / `.cancel()` / `.dispose()` | Control & cleanup methods | Flush, cancel, or dispose timers + detach `AbortSignal` listeners (`[Symbol.dispose]`) |
 
 ## Documentation & Links
 
