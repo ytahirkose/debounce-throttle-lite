@@ -270,4 +270,139 @@ describe('asyncDebounce', () => {
     await expect(p2).resolves.toBe('ctx:new');
     expect(p1Settled).not.toHaveBeenCalled();
   });
+
+  it('propagates genuine non-abort async rejections and sync throws cleanly to callers', async () => {
+    const networkError = new Error('HTTP 503 Service Unavailable');
+    const syncError = new TypeError('Invalid query argument');
+    let mode: 'reject' | 'throw' | 'ok' = 'reject';
+
+    const fn = jest.fn((_signal: AbortSignal, q: string) => {
+      if (mode === 'throw') {
+        throw syncError;
+      }
+      if (mode === 'reject') {
+        return Promise.reject(networkError);
+      }
+      return Promise.resolve(`ok:${q}`);
+    });
+
+    const debounced = asyncDebounce(fn, 100);
+
+    const pReject = debounced('bad-async');
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(pReject).rejects.toBe(networkError);
+    expect(debounced.pending()).toBe(false);
+
+    // Genuine non-abort errors are also surfaced when onAbort is 'ignore'
+    const ignoreAbortDebounced = asyncDebounce(fn, 100, { onAbort: 'ignore' });
+    const pIgnoreModeReject = ignoreAbortDebounced('bad-ignore');
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(pIgnoreModeReject).rejects.toBe(networkError);
+    expect(ignoreAbortDebounced.pending()).toBe(false);
+
+    // Synchronous throws inside fn reject cleanly and clear pending state
+    mode = 'throw';
+    const pSyncThrow = debounced('bad-sync');
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(pSyncThrow).rejects.toBe(syncError);
+    expect(debounced.pending()).toBe(false);
+
+    // Subsequent valid invocation still resolves cleanly
+    mode = 'ok';
+    const pOk = debounced('recovered');
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(pOk).resolves.toBe('ok:recovered');
+    expect(debounced.pending()).toBe(false);
+  });
+
+  it('handles wait: 0 rapid micro-bursts by coalescing within the same tick', async () => {
+    const seen: string[] = [];
+    const fn = jest.fn(async (_signal: AbortSignal, q: string) => {
+      seen.push(q);
+      return `res:${q}`;
+    });
+
+    const debounced = asyncDebounce(fn, 0);
+
+    const p1 = debounced('a');
+    const p2 = debounced('b');
+    const p3 = debounced('c');
+
+    await expect(p1).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(p2).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fn).not.toHaveBeenCalled();
+    expect(debounced.pending()).toBe(true);
+
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(p3).resolves.toBe('res:c');
+    expect(seen).toEqual(['c']);
+    expect(debounced.pending()).toBe(false);
+
+    // Second burst immediately after settlement also coalesces properly
+    const p4 = debounced('d');
+    const p5 = debounced('e');
+    await expect(p4).rejects.toMatchObject({ name: 'AbortError' });
+    expect(debounced.pending()).toBe(true);
+
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(p5).resolves.toBe('res:e');
+    expect(seen).toEqual(['c', 'e']);
+    expect(debounced.pending()).toBe(false);
+  });
+
+  it('returns undefined from idle flush() and tracks pending() transitions across queued -> in-flight -> settled', async () => {
+    let resolveWork!: (value: string) => void;
+    let rejectWork!: (err: Error) => void;
+
+    const fn = jest.fn(
+      (_signal: AbortSignal, _q: string) =>
+        new Promise<string>((resolve, reject) => {
+          resolveWork = resolve;
+          rejectWork = reject;
+        })
+    );
+
+    const debounced = asyncDebounce(fn, 100);
+
+    // Idle state before any calls
+    expect(debounced.pending()).toBe(false);
+    await expect(debounced.flush()).resolves.toBeUndefined();
+    expect(fn).not.toHaveBeenCalled();
+    expect(debounced.pending()).toBe(false);
+
+    // Queued -> in-flight -> settled (resolved)
+    const p1 = debounced('first');
+    expect(debounced.pending()).toBe(true);
+    expect(fn).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(100);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(debounced.pending()).toBe(true);
+
+    // Flushing while in-flight joins the active promise without invoking fn again
+    const inFlightFlush = debounced.flush();
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    resolveWork('done:first');
+    await expect(p1).resolves.toBe('done:first');
+    await expect(inFlightFlush).resolves.toBe('done:first');
+    expect(debounced.pending()).toBe(false);
+
+    // Fresh instance: queued -> in-flight -> settled (rejected), and idle flush() remains undefined
+    const debouncedErr = asyncDebounce(fn, 100);
+    const p2 = debouncedErr('second');
+    expect(debouncedErr.pending()).toBe(true);
+
+    await jest.advanceTimersByTimeAsync(100);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(debouncedErr.pending()).toBe(true);
+
+    const failure = new Error('in-flight boom');
+    rejectWork(failure);
+    await expect(p2).rejects.toBe(failure);
+    expect(debouncedErr.pending()).toBe(false);
+
+    await expect(debouncedErr.flush()).resolves.toBeUndefined();
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
 });
