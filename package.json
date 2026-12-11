@@ -8,11 +8,20 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./umd": "./dist/index.umd.min.js",
+    "./package.json": "./package.json"
   },
+  "unpkg": "./dist/index.umd.min.js",
+  "jsdelivr": "./dist/index.umd.min.js",
   "sideEffects": false,
   "files": [
     "dist",
@@ -24,13 +33,14 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "build": "rollup -c",
+    "build": "rollup -c && node scripts/fix-dts.mjs",
     "dev": "rollup -c -w",
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
     "lint": "eslint src/**/*.ts",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build && npm run test:dist",
+    "test:dist": "node scripts/smoke-dist.mjs"
   },
   "keywords": [
     "debounce",

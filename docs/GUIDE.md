@@ -184,13 +184,19 @@ const throttled = throttle(fn, 150, {
 });
 ```
 
-### Control API (`.cancel()`, `.flush()`, `.pending`)
+### Control API (`.cancel()`, `.flush()`, `.pending`, `.isPending()`)
+
+`pending` is a **read-only boolean property** on `debounce`, `throttle` and `rafThrottle`, but a
+**method** on `asyncDebounce`, `asyncThrottle` and `keyedDebounce` (kept for backward
+compatibility). `isPending()` is a method on **every** utility and returns the same value, so
+prefer it in code that handles several kinds.
 
 ```ts
 const save = debounce(persistForm, 500);
 
 save({ name: 'Ada' });
-console.log(save.pending); // true (boolean property, not a method)
+console.log(save.pending);     // true (boolean property, not a method)
+console.log(save.isPending()); // true (same value, method form available everywhere)
 
 // Execute immediately and clear pending timer
 const result = save.flush();
@@ -216,7 +222,7 @@ const fetchSuggestions = asyncDebounce(
   {
     maxWait: 1000,
     signal: controller.signal,
-    onAbort: 'reject' // default; or 'ignore' to leave superseded promises unsettled
+    onAbort: 'reject' // default; or 'ignore' (see below)
   }
 );
 
@@ -237,6 +243,44 @@ await fetchSuggestions.flush();          // runs queued work immediately (or awa
 fetchSuggestions.cancel();               // clears timer AND aborts in-flight AbortController
 ```
 
+### `onAbort: 'reject' | 'ignore'`
+
+- `'reject'` (default): superseded, dropped, cancelled or aborted calls reject with an `AbortError`
+  (unawaited calls never cause unhandled-rejection crashes).
+- `'ignore'`: those promises never reject with an `AbortError` and never hang:
+  - a **superseded** call settles exactly like the call that replaced it (lodash-like: it resolves
+    with the newer call's result, or rejects with the newer call's genuine error);
+  - a call **ignored during a leading-only cooldown** settles like the active leading call (or
+    resolves with the last result once that call finished);
+  - a call dropped with **no replacement** (`.cancel()`, external `signal` abort, both edges
+    disabled) resolves with `undefined` — note this is outside the `Promise<TResult>` type.
+
+### `asyncThrottle` and in-flight work
+
+```ts
+const sync = asyncThrottle(
+  async (signal: AbortSignal, payload: Payload) => api.save(payload, { signal }),
+  1000,
+  { leading: true, trailing: true, abortPrevious: false }
+);
+```
+
+`asyncThrottle` starts `fn` at most once per `wait` ms. By default (`abortPrevious: true`, the
+1.4.0 behaviour) starting a new invocation aborts a call that is still running, which prevents
+stale out-of-order results. Pass `abortPrevious: false` to let in-flight work finish (e.g. saves
+that must all complete): every started call then resolves with its own result. Queued calls that
+have not started are always superseded by newer calls.
+
+### `keyedDebounce` keys, eviction and results
+
+- `cancel()`, `flush()`, `pending()` / `isPending()` with **no argument** target all keys; an
+  explicitly passed `undefined` targets the `undefined` key.
+- With `maxKeys`, the least-recently-called key is evicted when a new key arrives, and its pending
+  trailing call is **flushed** (invoked immediately) instead of being silently dropped.
+- Return values are per key: a call returns the latest result for its own key while that key is
+  active (e.g. the leading-edge result), otherwise `undefined`. `flush(key)` returns that key's
+  result (`undefined` for an inactive key); `flush()` returns the result of the last flushed key.
+
 ### `AbortSignal` Lifecycle
 
 - Passing an already-aborted `AbortSignal` ignores all invocations.
@@ -248,8 +292,13 @@ fetchSuggestions.cancel();               // clears timer AND aborts in-flight Ab
 
 - **ESM:** `dist/index.js`
 - **CommonJS:** `dist/index.cjs`
-- **Browser UMD (minified):** `dist/index.umd.min.js` (`window.DebounceThrottle`)
-- **TypeScript Declarations:** `dist/index.d.ts` (zero `@types/node` dependency)
+- **Browser UMD (minified):** `dist/index.umd.min.js` (`window.DebounceThrottle`), also exported as
+  `debounce-throttle-lite/umd` and served by unpkg / jsDelivr (`unpkg`/`jsdelivr` fields).
+  Full bundle ≈ 3.3 KB min+gzip; ESM consumers tree-shake to what they import.
+- **TypeScript Declarations:** `dist/index.d.ts` (ESM) and `dist/index.d.cts` (CommonJS), with
+  explicit file extensions so `moduleResolution: node16/nodenext` works; zero `@types/node`
+  dependency. `[Symbol.dispose]` is typed only when your `lib` includes `esnext.disposable`, so the
+  declarations also compile with e.g. `lib: ["es2020", "dom"]` and `skipLibCheck: false`.
 - **Runtimes:** Chrome 60+, Firefox 55+, Safari 12+, Edge 79+, Node.js 18+, Deno, Bun.
 
 ---

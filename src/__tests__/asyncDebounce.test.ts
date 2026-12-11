@@ -268,7 +268,8 @@ describe('asyncDebounce', () => {
 
     await jest.advanceTimersByTimeAsync(100);
     await expect(p2).resolves.toBe('ctx:new');
-    expect(p1Settled).not.toHaveBeenCalled();
+    // The superseded promise no longer hangs: it settles like the call that replaced it.
+    expect(p1Settled).toHaveBeenCalledWith('ctx:new');
   });
 
   it('propagates genuine non-abort async rejections and sync throws cleanly to callers', async () => {

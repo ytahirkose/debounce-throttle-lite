@@ -170,8 +170,10 @@ export function debounce<T extends AnyFunction>(
   debounced.cancel = cancel;
   debounced.flush = flush;
   debounced.dispose = dispose;
+  const isPending = (): boolean => timeoutId !== undefined;
+  debounced.isPending = isPending;
   Object.defineProperty(debounced, 'pending', {
-    get: () => timeoutId !== undefined
+    get: isPending
   });
 
   return attachDispose(debounced as DebouncedThrottledFunction<T>);

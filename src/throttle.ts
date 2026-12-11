@@ -136,8 +136,10 @@ export function throttle<T extends AnyFunction>(
   throttled.cancel = cancel;
   throttled.flush = flush;
   throttled.dispose = dispose;
+  const isPending = (): boolean => timeoutId !== undefined;
+  throttled.isPending = isPending;
   Object.defineProperty(throttled, 'pending', {
-    get: () => timeoutId !== undefined
+    get: isPending
   });
 
   return attachDispose(throttled as DebouncedThrottledFunction<T>);

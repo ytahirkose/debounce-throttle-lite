@@ -7,12 +7,18 @@ interface KeyEntry<T extends AnyFunction> {
   lastInvokeTime: number;
   lastArgs: Parameters<T> | undefined;
   lastThis: unknown;
+  /** Result of this key's most recent invocation (results are never shared across keys). */
+  result: ReturnType<T> | undefined;
 }
 
 /**
  * Creates a keyed debounced function maintaining an independent timer per key.
  * Keys are automatically removed from the internal `Map` once settled, cancelled, or flushed,
- * and optional `maxKeys` bounds memory by evicting the oldest active key.
+ * and optional `maxKeys` bounds memory by evicting the least-recently-called key; an evicted
+ * key's pending trailing call is flushed (invoked immediately), never silently dropped.
+ *
+ * Return values are tracked per key: a call returns the result of the latest invocation for
+ * *its own* key while that key is active (e.g. the leading-edge result), otherwise `undefined`.
  *
  * @param func - The function to debounce per key
  * @param wait - The number of milliseconds to delay per key
@@ -39,7 +45,6 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     : 0;
 
   const entries = new Map<TKey, KeyEntry<T>>();
-  let lastResult: ReturnType<T> | undefined;
 
   function clearEntryTimer(entry: KeyEntry<T>): void {
     if (entry.timeoutId !== undefined) {
@@ -54,8 +59,8 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     entry.lastArgs = undefined;
     entry.lastThis = undefined;
     entry.lastInvokeTime = time;
-    lastResult = func.apply(thisArg, args);
-    return lastResult;
+    entry.result = func.apply(thisArg, args);
+    return entry.result;
   }
 
   function remainingWait(entry: KeyEntry<T>, time: number): number {
@@ -92,7 +97,7 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     }
     entry.lastArgs = undefined;
     entry.lastThis = undefined;
-    return lastResult;
+    return entry.result;
   }
 
   function timerExpired(key: TKey, entry: KeyEntry<T>): ReturnType<T> | undefined {
@@ -110,15 +115,17 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
   function leadingEdge(key: TKey, entry: KeyEntry<T>, time: number): ReturnType<T> | undefined {
     entry.lastInvokeTime = time;
     entry.timeoutId = setTimeout(() => timerExpired(key, entry), normalizedWait);
-    return leading ? invokeEntry(entry, time) : lastResult;
+    return leading ? invokeEntry(entry, time) : entry.result;
   }
 
+  // `arguments.length` (not `key !== undefined`) decides between "one key" and "all keys",
+  // so `undefined` can itself be used as a key.
   function cancel(key?: TKey): void {
-    if (key !== undefined) {
-      const entry = entries.get(key);
+    if (arguments.length > 0) {
+      const entry = entries.get(key as TKey);
       if (!entry) return;
       clearEntryTimer(entry);
-      entries.delete(key);
+      entries.delete(key as TKey);
       return;
     }
 
@@ -128,26 +135,31 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     entries.clear();
   }
 
+  function flushKey(key: TKey): ReturnType<T> | undefined {
+    const entry = entries.get(key);
+    if (!entry) {
+      return undefined;
+    }
+    clearEntryTimer(entry);
+    return trailingEdge(key as TKey, entry, Date.now());
+  }
+
   function flush(key?: TKey): ReturnType<T> | undefined {
-    if (key !== undefined) {
-      const entry = entries.get(key);
-      if (!entry) {
-        return lastResult;
-      }
-      clearEntryTimer(entry);
-      return trailingEdge(key, entry, Date.now());
+    if (arguments.length > 0) {
+      return flushKey(key as TKey);
     }
 
+    let result: ReturnType<T> | undefined;
     const keys = Array.from(entries.keys());
     for (const k of keys) {
-      flush(k);
+      result = flushKey(k);
     }
-    return lastResult;
+    return result;
   }
 
   function pending(key?: TKey): boolean {
-    if (key !== undefined) {
-      const entry = entries.get(key);
+    if (arguments.length > 0) {
+      const entry = entries.get(key as TKey);
       return entry !== undefined && entry.timeoutId !== undefined;
     }
     return entries.size > 0;
@@ -171,7 +183,7 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
   function debounced(this: unknown, ...args: Parameters<T>): ReturnType<T> | undefined {
     if (signal?.aborted) {
       cancel();
-      return lastResult;
+      return undefined;
     }
 
     const key = getKey(...args);
@@ -183,15 +195,11 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     } else {
       if (maxKeys !== undefined) {
         if (maxKeys <= 0) {
-          return lastResult;
+          return undefined;
         }
         while (entries.size >= maxKeys) {
-          const oldestKey = entries.keys().next().value as TKey;
-          const oldestEntry = entries.get(oldestKey);
-          if (oldestEntry) {
-            clearEntryTimer(oldestEntry);
-          }
-          entries.delete(oldestKey);
+          // Evict the least-recently-called key, flushing its pending trailing call.
+          flushKey(entries.keys().next().value as TKey);
         }
       }
       entry = {
@@ -199,7 +207,8 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
         lastCallTime: undefined,
         lastInvokeTime: 0,
         lastArgs: undefined,
-        lastThis: undefined
+        lastThis: undefined,
+        result: undefined
       };
       entries.set(key, entry);
     }
@@ -226,12 +235,13 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
       entry.timeoutId = setTimeout(() => timerExpired(key, entry), normalizedWait);
     }
 
-    return lastResult;
+    return entry.result;
   }
 
   debounced.cancel = cancel;
   debounced.flush = flush;
   debounced.pending = pending;
+  debounced.isPending = pending;
   debounced.dispose = dispose;
   Object.defineProperty(debounced, 'size', {
     get: () => entries.size

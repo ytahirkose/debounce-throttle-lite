@@ -118,15 +118,16 @@ describe('keyedDebounce', () => {
     debounced('k1', 'v1');
     debounced('k2', 'v2');
     debounced('k1', 'v1b'); // touches k1, making k2 the oldest
-    debounced('k3', 'v3'); // evicts k2
+    debounced('k3', 'v3'); // evicts k2, flushing its pending trailing call
 
+    expect(seen).toEqual(['k2:v2']);
     expect(debounced.size).toBe(2);
     expect(debounced.pending('k2')).toBe(false);
     expect(debounced.pending('k1')).toBe(true);
     expect(debounced.pending('k3')).toBe(true);
 
     jest.advanceTimersByTime(100);
-    expect(seen).toEqual(['k1:v1b', 'k3:v3']);
+    expect(seen).toEqual(['k2:v2', 'k1:v1b', 'k3:v3']);
     expect(debounced.size).toBe(0);
 
     // Leading + maxWait

@@ -105,8 +105,10 @@ export function rafThrottle<T extends AnyFunction>(
   throttled.cancel = cancel;
   throttled.flush = flush;
   throttled.dispose = dispose;
+  const isPending = (): boolean => cancelScheduled !== undefined;
+  throttled.isPending = isPending;
   Object.defineProperty(throttled, 'pending', {
-    get: () => cancelScheduled !== undefined
+    get: isPending
   });
 
   return attachDispose(throttled as RafThrottledFunction<T>);

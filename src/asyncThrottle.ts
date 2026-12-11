@@ -17,15 +17,17 @@ interface QueuedCall<TArgs extends unknown[], TResult> {
 interface InFlightCall<TResult> {
   controller: AbortController;
   deferred: Deferred<TResult>;
+  seq: number;
 }
 
 /**
- * Creates a throttled async function that executes at most once per `wait` milliseconds,
- * providing an `AbortSignal` to `fn` and aborting stale in-flight or superseded queued calls.
+ * Creates a throttled async function that starts `fn` at most once per `wait` milliseconds,
+ * providing an `AbortSignal` to `fn`. Superseded queued calls are always dropped; a still
+ * running call is aborted when the next invocation starts unless `abortPrevious: false`.
  *
  * @param fn - Async function receiving `(signal, ...args)`
  * @param wait - Minimum interval in milliseconds between invocations
- * @param options - Configuration options (`leading`, `trailing`, `signal`, `onAbort`)
+ * @param options - Configuration options (`leading`, `trailing`, `signal`, `onAbort`, `abortPrevious`)
  */
 export function asyncThrottle<TArgs extends unknown[], TResult>(
   fn: (signal: AbortSignal, ...args: TArgs) => Promise<TResult>,
@@ -37,34 +39,53 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
     leading = true,
     trailing = true,
     signal,
-    onAbort = 'reject'
+    onAbort = 'reject',
+    abortPrevious = true
   } = options;
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let lastInvokeTime: number | undefined;
   let queued: QueuedCall<TArgs, TResult> | undefined;
-  let inFlight: InFlightCall<TResult> | undefined;
+  // Running calls, oldest first. Holds at most one entry unless `abortPrevious: false`.
+  const inFlight = new Set<InFlightCall<TResult>>();
   let lastResult: TResult | undefined;
+  let callSeq = 0;
+  let lastResultSeq = 0;
 
-  function settleAborted(deferred: Deferred<TResult>, error: Error): void {
-    settleAbortedDeferred(deferred, error, onAbort);
+  function latestInFlight(): InFlightCall<TResult> | undefined {
+    let latest: InFlightCall<TResult> | undefined;
+    for (const entry of inFlight) latest = entry;
+    return latest;
   }
 
-  function abortQueued(error: Error): void {
+  /**
+   * `replacement` is the promise of the call that took this call's place (or a fallback
+   * value); with `onAbort: 'ignore'` the aborted promise settles with it instead of hanging.
+   */
+  function settleAborted(
+    deferred: Deferred<TResult>,
+    error: Error,
+    replacement?: TResult | PromiseLike<TResult>
+  ): void {
+    settleAbortedDeferred(deferred, error, onAbort, replacement);
+  }
+
+  function abortQueued(error: Error, replacement?: Promise<TResult>): void {
     if (!queued) return;
     const current = queued;
     queued = undefined;
-    settleAborted(current.deferred, error);
+    settleAborted(current.deferred, error, replacement);
   }
 
-  function abortInFlight(error: Error): void {
-    if (!inFlight) return;
-    const current = inFlight;
-    inFlight = undefined;
-    if (!current.controller.signal.aborted) {
-      current.controller.abort(error);
+  function abortInFlight(error: Error, replacement?: Promise<TResult>): void {
+    const running = Array.from(inFlight);
+    inFlight.clear();
+    for (const current of running) {
+      if (!current.controller.signal.aborted) {
+        current.controller.abort(error);
+      }
+      settleAborted(current.deferred, error, replacement);
     }
-    settleAborted(current.deferred, error);
   }
 
   function clearTimer(): void {
@@ -75,15 +96,18 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
   }
 
   function startCall(call: QueuedCall<TArgs, TResult>, time: number): Promise<TResult> {
-    abortInFlight(createAbortError('Superseded by newer call'));
+    if (abortPrevious) {
+      abortInFlight(createAbortError('Superseded by newer call'), call.deferred.promise);
+    }
     lastInvokeTime = time;
 
     const controller = new AbortController();
     const entry: InFlightCall<TResult> = {
       controller,
-      deferred: call.deferred
+      deferred: call.deferred,
+      seq: ++callSeq
     };
-    inFlight = entry;
+    inFlight.add(entry);
 
     let work: Promise<TResult>;
     try {
@@ -94,19 +118,19 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
 
     work.then(
       (value) => {
-        if (inFlight === entry) {
-          inFlight = undefined;
-        }
+        inFlight.delete(entry);
         if (entry.deferred.settled || controller.signal.aborted) {
           return;
         }
-        lastResult = value;
+        // With `abortPrevious: false` calls may finish out of order; keep the newest result.
+        if (entry.seq > lastResultSeq) {
+          lastResultSeq = entry.seq;
+          lastResult = value;
+        }
         entry.deferred.resolve(value);
       },
       (err) => {
-        if (inFlight === entry) {
-          inFlight = undefined;
-        }
+        inFlight.delete(entry);
         if (entry.deferred.settled) {
           return;
         }
@@ -126,14 +150,11 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
 
   function timerExpired(): void {
     timeoutId = undefined;
-    if (trailing && queued) {
+    // A call is only ever queued when `trailing` is enabled.
+    if (queued) {
       const nextCall = queued;
       queued = undefined;
       void startCall(nextCall, Date.now());
-      return;
-    }
-    if (queued) {
-      abortQueued(createAbortError('Superseded before execution'));
     }
   }
 
@@ -150,20 +171,17 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
       clearTimer();
       const nextCall = queued;
       queued = undefined;
-      if (trailing) {
-        return startCall(nextCall, Date.now());
-      }
-      settleAborted(nextCall.deferred, createAbortError('Trailing disabled'));
-      return Promise.resolve(lastResult);
+      return startCall(nextCall, Date.now());
     }
-    if (inFlight) {
-      return inFlight.deferred.promise;
+    const latest = latestInFlight();
+    if (latest) {
+      return latest.deferred.promise;
     }
     return Promise.resolve(lastResult);
   }
 
   function pending(): boolean {
-    return timeoutId !== undefined || queued !== undefined || inFlight !== undefined;
+    return timeoutId !== undefined || queued !== undefined || inFlight.size > 0;
   }
 
   const onSignalAbort = (): void => {
@@ -207,16 +225,21 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
 
     if (leading && (remaining <= 0 || remaining > normalizedWait)) {
       clearTimer();
-      abortQueued(createAbortError('Superseded by newer call'));
+      abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
       return startCall(call, now);
     }
 
     if (!trailing) {
-      settleAborted(deferred, createAbortError('Ignored during leading cooldown'));
+      const latest = latestInFlight();
+      settleAborted(
+        deferred,
+        createAbortError('Ignored during leading cooldown'),
+        latest ? latest.deferred.promise : lastResult
+      );
       return deferred.promise;
     }
 
-    abortQueued(createAbortError('Superseded by newer call'));
+    abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
     queued = call;
     if (timeoutId === undefined) {
       const delay = remaining <= 0 || remaining > normalizedWait ? normalizedWait : remaining;
@@ -229,6 +252,7 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
   throttled.cancel = cancel;
   throttled.flush = flush;
   throttled.pending = pending;
+  throttled.isPending = pending;
   throttled.dispose = dispose;
 
   return attachDispose(throttled);

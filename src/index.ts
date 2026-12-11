@@ -33,7 +33,9 @@ export type {
   RafThrottledFunction,
   KeyedDebounceOptions,
   KeyedDebouncedFunction,
-  AnyFunction
+  AnyFunction,
+  DisposeSymbol,
+  SymbolDisposable
 } from './types';
 
 export default {

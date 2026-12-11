@@ -50,29 +50,37 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   let inFlight: InFlightCall<TResult> | undefined;
   let lastResult: TResult | undefined;
 
-  function settleAborted(deferred: Deferred<TResult>, error: Error): void {
-    settleAbortedDeferred(deferred, error, onAbort);
+  /**
+   * `replacement` is the promise of the call that took this call's place (or a fallback
+   * value); with `onAbort: 'ignore'` the aborted promise settles with it instead of hanging.
+   */
+  function settleAborted(
+    deferred: Deferred<TResult>,
+    error: Error,
+    replacement?: TResult | PromiseLike<TResult>
+  ): void {
+    settleAbortedDeferred(deferred, error, onAbort, replacement);
   }
 
-  function abortQueued(error: Error): void {
+  function abortQueued(error: Error, replacement?: Promise<TResult>): void {
     if (!queued) return;
     const current = queued;
     queued = undefined;
-    settleAborted(current.deferred, error);
+    settleAborted(current.deferred, error, replacement);
   }
 
-  function abortInFlight(error: Error): void {
+  function abortInFlight(error: Error, replacement?: Promise<TResult>): void {
     if (!inFlight) return;
     const current = inFlight;
     inFlight = undefined;
     if (!current.controller.signal.aborted) {
       current.controller.abort(error);
     }
-    settleAborted(current.deferred, error);
+    settleAborted(current.deferred, error, replacement);
   }
 
   function startCall(call: QueuedCall<TArgs, TResult>, time: number): Promise<TResult> {
-    abortInFlight(createAbortError('Superseded by newer call'));
+    abortInFlight(createAbortError('Superseded by newer call'), call.deferred.promise);
     lastInvokeTime = time;
 
     const controller = new AbortController();
@@ -153,14 +161,11 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   function timerExpired(): void {
     timeoutId = undefined;
     const time = Date.now();
-    if (queued && trailing) {
+    // A call is only ever queued when `trailing` is enabled.
+    if (queued) {
       const nextCall = queued;
       queued = undefined;
       void startCall(nextCall, time);
-      return;
-    }
-    if (queued) {
-      abortQueued(createAbortError('Superseded before execution'));
     }
   }
 
@@ -233,17 +238,17 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
         lastInvokeTime = time;
         timeoutId = setTimeout(timerExpired, normalizedWait);
         if (leading) {
-          abortQueued(createAbortError('Superseded by newer call'));
+          abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
           return startCall(call, time);
         }
-        abortQueued(createAbortError('Superseded by newer call'));
-        abortInFlight(createAbortError('Superseded by newer call'));
+        abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
+        abortInFlight(createAbortError('Superseded by newer call'), deferred.promise);
         queued = call;
         return deferred.promise;
       }
 
       if (maxing) {
-        abortQueued(createAbortError('Superseded by newer call'));
+        abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
         timeoutId = setTimeout(timerExpired, normalizedWait);
         return startCall(call, time);
       }
@@ -252,12 +257,16 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     if (!trailing) {
       // Leading-only cooldown window: preserve active leading request, drop cooldown call
       timeoutId = setTimeout(timerExpired, normalizedWait);
-      settleAborted(deferred, createAbortError('Ignored during leading cooldown'));
+      settleAborted(
+        deferred,
+        createAbortError('Ignored during leading cooldown'),
+        inFlight ? inFlight.deferred.promise : lastResult
+      );
       return deferred.promise;
     }
 
-    abortQueued(createAbortError('Superseded by newer call'));
-    abortInFlight(createAbortError('Superseded by newer call'));
+    abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
+    abortInFlight(createAbortError('Superseded by newer call'), deferred.promise);
     queued = call;
     timeoutId = setTimeout(timerExpired, nextDelay(time));
     return deferred.promise;
@@ -266,6 +275,7 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   debounced.cancel = cancel;
   debounced.flush = flush;
   debounced.pending = pending;
+  debounced.isPending = pending;
   debounced.dispose = dispose;
 
   return attachDispose(debounced);
