@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-13
+
 ### Fixes
 - **`onAbort: 'ignore'` no longer leaves promises pending forever** (`asyncDebounce`, `asyncThrottle`). A superseded call's promise now settles exactly like the call that replaced it (lodash-like: resolves with its result, or rejects with its genuine error); a call ignored during a leading-only cooldown settles like the active leading call (or with the last result); calls dropped without a replacement (`.cancel()`, external `signal` abort, both edges disabled) resolve with `undefined`.
 - **`keyedDebounce`:** `maxKeys` eviction now flushes (invokes) the evicted key's pending trailing call instead of silently dropping it; return values are tracked per key instead of leaking another key's last result; `cancel(undefined)`, `flush(undefined)`, `pending(undefined)` now target the `undefined` key (argument count decides "all keys").
