@@ -43,10 +43,12 @@ export function useDebouncedValue<T>(
   const [debouncedValue, setDebouncedValue] = useState<T>(() => value);
   const debouncerRef = useRef<DebouncedThrottledFunction<(next: T) => void> | null>(null);
   const prevValueRef = useRef<T>(value);
+  const committedValueRef = useRef<T>(value);
 
   useEffect(() => {
     const debouncer = debounce(
       (next: T) => {
+        committedValueRef.current = next;
         setDebouncedValue(() => next);
       },
       wait,
@@ -62,7 +64,7 @@ export function useDebouncedValue<T>(
   }, [wait, leading, trailing, maxWait, signal]);
 
   useEffect(() => {
-    if (Object.is(prevValueRef.current, value)) {
+    if (Object.is(prevValueRef.current, value) && Object.is(committedValueRef.current, value)) {
       return;
     }
     prevValueRef.current = value;
@@ -85,10 +87,12 @@ export function useThrottledValue<T>(
   const [throttledValue, setThrottledValue] = useState<T>(() => value);
   const throttlerRef = useRef<DebouncedThrottledFunction<(next: T) => void> | null>(null);
   const prevValueRef = useRef<T>(value);
+  const committedValueRef = useRef<T>(value);
 
   useEffect(() => {
     const throttler = throttle(
       (next: T) => {
+        committedValueRef.current = next;
         setThrottledValue(() => next);
       },
       wait,
@@ -104,7 +108,7 @@ export function useThrottledValue<T>(
   }, [wait, leading, trailing, signal]);
 
   useEffect(() => {
-    if (Object.is(prevValueRef.current, value)) {
+    if (Object.is(prevValueRef.current, value) && Object.is(committedValueRef.current, value)) {
       return;
     }
     prevValueRef.current = value;

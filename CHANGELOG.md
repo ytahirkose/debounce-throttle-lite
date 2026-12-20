@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-21
+
+### Fixes
+- **`useDebouncedValue` & `useThrottledValue` (`debounce-throttle-lite/react`):** Track `committedValueRef` so changing `wait`, `leading`, `trailing`, `maxWait`, or `signal` while a value update is pending re-schedules the pending value on the recreated debouncer/throttler instead of stranding state permanently at the old value.
+- **Packaging:** Included `SECURITY.md` in published npm tarball `files`.
+- **Demo:** Updated stale fallback version comment and version badges to `v1.6.1`.
+
 ## [1.6.0] - 2026-12-21
 
 ### Features

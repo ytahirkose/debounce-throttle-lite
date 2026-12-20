@@ -253,6 +253,69 @@ describe('debounce-throttle-lite/react hooks', () => {
     hook.unmount();
   });
 
+  it('useDebouncedValue and useThrottledValue flush pending values when wait changes mid-flight', () => {
+    let dVal = 'start';
+    let dWait = 100;
+    const dHook = renderHook(() => useDebouncedValue(dVal, dWait));
+    expect(dHook.current).toBe('start');
+
+    dVal = 'updated';
+    dHook.rerender();
+    jest.advanceTimersByTime(50);
+    expect(dHook.current).toBe('start');
+
+    // Change wait mid-debounce without changing value
+    dWait = 80;
+    dHook.rerender();
+    jest.advanceTimersByTime(79);
+    dHook.rerender();
+    expect(dHook.current).toBe('start');
+    jest.advanceTimersByTime(1);
+    dHook.rerender();
+    expect(dHook.current).toBe('updated');
+    dHook.unmount();
+
+    let tVal = 0;
+    let tWait = 100;
+    const tHook = renderHook(() => useThrottledValue(tVal, tWait));
+    expect(tHook.current).toBe(0);
+
+    tVal = 1;
+    tHook.rerender();
+    tHook.rerender(); // leading edge commits 1
+    expect(tHook.current).toBe(1);
+
+    tVal = 2;
+    tHook.rerender();
+    expect(tHook.current).toBe(1);
+
+    // Change wait mid-throttle without changing value
+    tWait = 60;
+    tHook.rerender();
+    tHook.rerender();
+    expect(tHook.current).toBe(2);
+    tHook.unmount();
+
+    // Trailing-only throttle flushes after new wait when wait changes mid-flight
+    let trVal = 10;
+    let trWait = 100;
+    const trHook = renderHook(() => useThrottledValue(trVal, trWait, { leading: false }));
+    trVal = 20;
+    trHook.rerender();
+    jest.advanceTimersByTime(40);
+    expect(trHook.current).toBe(10);
+
+    trWait = 50;
+    trHook.rerender();
+    jest.advanceTimersByTime(49);
+    trHook.rerender();
+    expect(trHook.current).toBe(10);
+    jest.advanceTimersByTime(1);
+    trHook.rerender();
+    expect(trHook.current).toBe(20);
+    trHook.unmount();
+  });
+
   it('useDebouncedCallback keeps stable identity, uses latest closure, and re-attaches AbortSignal in StrictMode', () => {
     const ssr = renderHook(() => useDebouncedCallback((x: number) => x * 2, 50), { ssr: true });
     expect(ssr.current.pending).toBe(false);

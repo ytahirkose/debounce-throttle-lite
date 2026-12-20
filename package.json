@@ -1,6 +1,6 @@
 {
   "name": "debounce-throttle-lite",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Lightweight zero-dependency debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, keyedDebounce, rafThrottle, and optional React hooks with AbortSignal, retry, and observable state",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -38,6 +38,7 @@
     "dist",
     "llms.txt",
     "AGENTS.md",
+    "SECURITY.md",
     "skills",
     "README.md",
     "CHANGELOG.md",
