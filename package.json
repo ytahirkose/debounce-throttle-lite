@@ -1,7 +1,7 @@
 {
   "name": "debounce-throttle-lite",
-  "version": "1.5.0",
-  "description": "Lightweight debounce, asyncDebounce, and throttle utilities with AbortSignal and TypeScript support",
+  "version": "1.6.0",
+  "description": "Lightweight zero-dependency debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, keyedDebounce, rafThrottle, and optional React hooks with AbortSignal, retry, and observable state",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -17,7 +17,18 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./react": {
+      "import": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "require": {
+        "types": "./dist/react.d.cts",
+        "default": "./dist/react.cjs"
+      }
+    },
     "./umd": "./dist/index.umd.min.js",
+    "./llms.txt": "./llms.txt",
     "./package.json": "./package.json"
   },
   "unpkg": "./dist/index.umd.min.js",
@@ -25,12 +36,23 @@
   "sideEffects": false,
   "files": [
     "dist",
+    "llms.txt",
+    "AGENTS.md",
+    "skills",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
     "node": ">=18.0.0"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   },
   "scripts": {
     "build": "rollup -c && node scripts/fix-dts.mjs",
@@ -45,6 +67,15 @@
   "keywords": [
     "debounce",
     "throttle",
+    "async-debounce",
+    "async-throttle",
+    "batch-debounce",
+    "keyed-debounce",
+    "raf-throttle",
+    "react-hooks",
+    "use-sync-external-store",
+    "retry",
+    "llm-streaming",
     "performance",
     "utility",
     "typescript",

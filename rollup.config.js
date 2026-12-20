@@ -50,5 +50,38 @@ export default [
       }),
       terser()
     ]
+  },
+  // Optional React hooks subpath (ESM; `"use client";` prepended post-build by scripts/fix-dts.mjs)
+  {
+    input: 'src/react.ts',
+    external: ['react'],
+    output: {
+      file: 'dist/react.js',
+      format: 'esm',
+      sourcemap: true
+    },
+    plugins: [
+      typescript({
+        tsconfig: './tsconfig.json',
+        declaration: false
+      })
+    ]
+  },
+  // Optional React hooks subpath (CJS; `"use client";` prepended post-build by scripts/fix-dts.mjs)
+  {
+    input: 'src/react.ts',
+    external: ['react'],
+    output: {
+      file: 'dist/react.cjs',
+      format: 'cjs',
+      exports: 'named',
+      sourcemap: true
+    },
+    plugins: [
+      typescript({
+        tsconfig: './tsconfig.json',
+        declaration: false
+      })
+    ]
   }
 ];

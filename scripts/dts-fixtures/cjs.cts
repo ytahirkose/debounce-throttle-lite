@@ -1,5 +1,19 @@
-import { debounce, asyncDebounce } from 'debounce-throttle-lite';
+import {
+  debounce,
+  asyncDebounce,
+  batchDebounce,
+  asyncBatchDebounce
+} from 'debounce-throttle-lite';
+import {
+  useDebouncedValue,
+  useAsyncDebounce
+} from 'debounce-throttle-lite/react';
 
 const d = debounce((x: number) => x * 2, 10);
-const p: Promise<string> = asyncDebounce(async (_signal: AbortSignal, q: string) => q, 10)('x');
-void [d.isPending(), p];
+const ad = asyncDebounce(async (_signal: AbortSignal, q: string) => q, 10, { retry: 1 });
+const p: Promise<string> = ad('x');
+const b = batchDebounce((items: string[]) => items.length, 10);
+const ab = asyncBatchDebounce(async (_s: AbortSignal, items: string[]) => items.length, 10);
+const rv: string = useDebouncedValue('ok', 10);
+const rad = useAsyncDebounce(async (_s: AbortSignal, q: string) => q, 10);
+void [d.isPending(), p, ad.getState(), b.size(), ab.size(), rv, rad.state];

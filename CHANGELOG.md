@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-21
+
+### Features
+- **`batchDebounce(fn, wait, options?)` & `asyncBatchDebounce(fn, wait, options?)` (`src/batchDebounce.ts`):** Collects rapid bursts (LLM token deltas, analytics events, WebSocket frames, bulk API writes) and flushes as `TItem[]` when `maxSize` is reached or `wait` / `maxWait` ms elapse. Supports `.flush()`, `.cancel()`, `.pending()`, `.isPending()`, `.size()`, `AbortSignal`, `[Symbol.dispose]`, `onSuccess` / `onError`, and `onAbort: 'reject' | 'ignore'` for `asyncBatchDebounce`. Distinct flushed async batches run independently without aborting earlier batches.
+- **Observable state & async lifecycle hooks (`asyncDebounce`, `asyncThrottle`):**
+  - Added optional `onSuccess(result, ...args)`, `onError(error, ...args)`, and `AbortSignal`-aware `retry` (`number | { retries, delay?, shouldRetry? }`). Never retries after supersede, `.cancel()`, external `signal` abort, or `.dispose()`, and clears pending retry timers immediately.
+  - Added `.getState()` returning a frozen, referentially stable `AsyncExecutionState` snapshot (`{ pending, running, executionCount, errorCount, lastError, lastExecutionTime }`) and `.subscribe(listener): () => void` (`useSyncExternalStore`-compatible).
+- **Optional zero-dep React subpath (`debounce-throttle-lite/react`):** Added `useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, and `useAsyncDebounce` (React 18/19 StrictMode & SSR safe, cleaning up timers/listeners/in-flight calls on unmount). Prepends `"use client";\n` at byte 0 of `dist/react.js` and `dist/react.cjs` post-build; `react >= 18.0.0` is an optional peer dependency so the core entrypoint stays 100% framework-agnostic.
+- **AI discoverability & trust files:** Added `llms.txt` (exported as `./llms.txt`), `AGENTS.md`, `SECURITY.md`, and `skills/debounce-throttle-lite/SKILL.md`; updated `README.md` with competitor comparison table and AI/React recipes.
+
+### Fixes
+- **`debounce` & `keyedDebounce`:** Return early when both `leading: false` and `trailing: false` instead of scheduling phantom timers, adding map entries, or invoking on `maxWait`.
+- **`debounce` & `keyedDebounce`:** Avoid retaining `lastArgs` / `lastThis` during leading-only cooldown calls that will never run.
+- **`keyedDebounce`:** Normalize `maxKeys` so `NaN` / `-Infinity` cannot cause unbounded `Map` growth (`Infinity` explicitly remains unbounded).
+- **`asyncDebounce` & `asyncThrottle`:** Guard against re-entrant `.cancel()` or newer invocations triggered synchronously inside the previous call's `abort` event listener using generation counters (`cancelGen` / `invokeGen`); notify subscribers when `asyncThrottle` cooldown timers expire without a queued call; avoid `running: false` flicker when superseding in-flight work.
+- **`debounce`, `throttle`, `rafThrottle`, `asyncDebounce`, `asyncThrottle`:** Clear retained `result` / `lastResult` references (and state subscribers) in `.dispose()` to prevent post-disposal memory leaks.
+- **`rafThrottle`:** Guard `globalThis.cancelAnimationFrame` availability when cancelling scheduled frames during environment teardown.
+- **`utils`:** Handle non-`Error` `DOMException` instances in `toAbortError` and check `typeof Symbol.dispose === 'symbol'` in `attachDispose`.
+- **`scripts/fix-dts.mjs`:** Use `fileURLToPath` instead of URL `.pathname`, prepend `"use client";\n` to React outputs post-build, and verify zero Node-only/internal-ambient leaks in `scripts/smoke-dist.mjs`.
+
+### Verification
+- Full UMD bundle measured at `18449` bytes raw / `5234` bytes `gzip -9` (~5.1 KB min+gzip); ESM `index.js` is tree-shakeable.
+- Smoke-tested `dist/index.{js,cjs,umd.min.js}`, `dist/react.{js,cjs}` (`"use client";` at byte 0), and `node16` ESM + CJS declarations (with and without `esnext.disposable`).
+
 ## [1.5.0] - 2026-12-13
 
 ### Fixes

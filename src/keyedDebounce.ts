@@ -44,6 +44,13 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
     : 0;
 
+  const hasMaxKeys = maxKeys !== undefined && maxKeys !== Infinity;
+  const effectiveMaxKeys = hasMaxKeys
+    ? Number.isFinite(maxKeys)
+      ? Math.max(0, Math.floor(maxKeys))
+      : 0
+    : undefined;
+
   const entries = new Map<TKey, KeyEntry<T>>();
 
   function clearEntryTimer(entry: KeyEntry<T>): void {
@@ -186,6 +193,10 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
       return undefined;
     }
 
+    if (!leading && !trailing) {
+      return undefined;
+    }
+
     const key = getKey(...args);
     let entry = entries.get(key);
 
@@ -193,11 +204,11 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
       entries.delete(key);
       entries.set(key, entry);
     } else {
-      if (maxKeys !== undefined) {
-        if (maxKeys <= 0) {
+      if (effectiveMaxKeys !== undefined) {
+        if (effectiveMaxKeys <= 0) {
           return undefined;
         }
-        while (entries.size >= maxKeys) {
+        while (entries.size >= effectiveMaxKeys) {
           // Evict the least-recently-called key, flushing its pending trailing call.
           flushKey(entries.keys().next().value as TKey);
         }
@@ -215,9 +226,13 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
 
     const time = Date.now();
     const isInvoking = shouldInvoke(entry, time);
+    const willInvokeNow = isInvoking && (entry.timeoutId === undefined ? leading : maxing);
 
-    entry.lastArgs = args;
-    entry.lastThis = this;
+    // Avoid retaining args/this during a leading-only cooldown when they will never run.
+    if (trailing || willInvokeNow) {
+      entry.lastArgs = args;
+      entry.lastThis = this;
+    }
     entry.lastCallTime = time;
 
     if (isInvoking) {

@@ -65,9 +65,40 @@ export interface DebouncedThrottledFunction<T extends (...args: any[]) => any> e
 }
 
 /**
+ * Retry configuration for `asyncDebounce` and `asyncThrottle`.
+ */
+export interface RetryOptions {
+  /** Maximum number of retry attempts after the initial failed attempt */
+  retries: number;
+  /** Delay (ms) before retrying, or a function receiving the 1-based retry attempt number */
+  delay?: number | ((attempt: number) => number);
+  /** Predicate deciding whether to retry for the given error and 1-based retry attempt number */
+  shouldRetry?: (error: unknown, attempt: number) => boolean;
+}
+
+/**
+ * Referentially stable state snapshot returned by `getState()` on `asyncDebounce`
+ * and `asyncThrottle` (`useSyncExternalStore`-compatible).
+ */
+export interface AsyncExecutionState {
+  /** Whether a call is queued (timer waiting), retrying, or currently running */
+  readonly pending: boolean;
+  /** Whether at least one async execution (including retry backoff) is active */
+  readonly running: boolean;
+  /** Total number of started logical executions of `fn` (excluding retry re-attempts) */
+  readonly executionCount: number;
+  /** Total number of non-abort failures (after retries are exhausted or declined) */
+  readonly errorCount: number;
+  /** Most recent non-abort error; cleared to `undefined` on the next successful execution */
+  readonly lastError: unknown;
+  /** Timestamp (`Date.now()`) when the most recent execution started, or `undefined` before first run */
+  readonly lastExecutionTime: number | undefined;
+}
+
+/**
  * Options for asyncDebounce function
  */
-export interface AsyncDebounceOptions {
+export interface AsyncDebounceOptions<TArgs extends unknown[] = any[], TResult = any> {
   /** Execute function on the leading edge of the timeout */
   leading?: boolean;
   /** Execute function on the trailing edge of the timeout (default: true) */
@@ -87,6 +118,12 @@ export interface AsyncDebounceOptions {
    *   both edges disabled) resolve with `undefined`.
    */
   onAbort?: 'reject' | 'ignore';
+  /** Callback invoked when an execution resolves successfully (not called for aborted calls) */
+  onSuccess?: (result: TResult, ...args: TArgs) => void;
+  /** Callback invoked when an execution fails with a non-abort error (after retries are exhausted) */
+  onError?: (error: unknown, ...args: TArgs) => void;
+  /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
+  retry?: number | RetryOptions;
 }
 
 /**
@@ -102,6 +139,10 @@ export interface AsyncDebouncedFunction<TArgs extends unknown[], TResult> extend
   pending(): boolean;
   /** Alias of `pending()`; consistent across every utility. */
   isPending(): boolean;
+  /** Return a referentially stable state snapshot (`useSyncExternalStore`-compatible) */
+  getState(): AsyncExecutionState;
+  /** Subscribe to state changes; returns an unsubscribe function */
+  subscribe(listener: () => void): () => void;
   /** Cancel pending work and detach any external AbortSignal listener */
   dispose(): void;
 }
@@ -109,7 +150,7 @@ export interface AsyncDebouncedFunction<TArgs extends unknown[], TResult> extend
 /**
  * Options for asyncThrottle function
  */
-export interface AsyncThrottleOptions {
+export interface AsyncThrottleOptions<TArgs extends unknown[] = any[], TResult = any> {
   /** Execute function on the leading edge of the throttle window (default: true) */
   leading?: boolean;
   /** Execute function on the trailing edge of the throttle window (default: true) */
@@ -135,6 +176,12 @@ export interface AsyncThrottleOptions {
    * Queued (not yet started) calls are always superseded by newer calls either way.
    */
   abortPrevious?: boolean;
+  /** Callback invoked when an execution resolves successfully (not called for aborted calls) */
+  onSuccess?: (result: TResult, ...args: TArgs) => void;
+  /** Callback invoked when an execution fails with a non-abort error (after retries are exhausted) */
+  onError?: (error: unknown, ...args: TArgs) => void;
+  /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
+  retry?: number | RetryOptions;
 }
 
 /**
@@ -150,6 +197,10 @@ export interface AsyncThrottledFunction<TArgs extends unknown[], TResult> extend
   pending(): boolean;
   /** Alias of `pending()`; consistent across every utility. */
   isPending(): boolean;
+  /** Return a referentially stable state snapshot (`useSyncExternalStore`-compatible) */
+  getState(): AsyncExecutionState;
+  /** Subscribe to state changes; returns an unsubscribe function */
+  subscribe(listener: () => void): () => void;
   /** Cancel pending work and detach any external AbortSignal listener */
   dispose(): void;
 }
@@ -223,6 +274,85 @@ export interface KeyedDebouncedFunction<
   /** Number of currently active keys tracked in the internal Map */
   readonly size: number;
   /** Cancel all pending executions and detach any external AbortSignal listener */
+  dispose(): void;
+}
+
+/**
+ * Options for `batchDebounce`
+ */
+export interface BatchDebounceOptions<TItem = any, TResult = any> {
+  /** Maximum number of items buffered before flushing immediately (min 1; default: unbounded) */
+  maxSize?: number;
+  /** Maximum time (ms) items may wait before flushing during continuous bursts */
+  maxWait?: number;
+  /** Optional AbortSignal to discard queued items and cancel pending timers */
+  signal?: AbortSignal;
+  /** Callback invoked when a batch flushes successfully */
+  onSuccess?: (result: TResult, items: TItem[]) => void;
+  /** Callback invoked when flushing a batch throws synchronously */
+  onError?: (error: unknown, items: TItem[]) => void;
+}
+
+/**
+ * Return type for `batchDebounce`
+ */
+export interface BatchDebouncedFunction<TItem, TResult = void> extends SymbolDisposable {
+  /** Enqueue an item; returns the flush result when `maxSize` triggers an immediate flush, else `undefined` */
+  (item: TItem): TResult | undefined;
+  /** Immediately flush queued items (returns `undefined` when the buffer is empty) */
+  flush(): TResult | undefined;
+  /** Discard queued items and cancel pending timers */
+  cancel(): void;
+  /** Check whether items are currently queued in the buffer */
+  pending(): boolean;
+  /** Alias of `pending()`; consistent across every utility. */
+  isPending(): boolean;
+  /** Number of items currently queued in the buffer */
+  size(): number;
+  /** Cancel pending work and detach any external AbortSignal listener */
+  dispose(): void;
+}
+
+/**
+ * Options for `asyncBatchDebounce`
+ */
+export interface AsyncBatchDebounceOptions<TItem = any, TResult = any> {
+  /** Maximum number of items buffered before flushing immediately (min 1; default: unbounded) */
+  maxSize?: number;
+  /** Maximum time (ms) items may wait before flushing during continuous bursts */
+  maxWait?: number;
+  /** Optional external AbortSignal to cancel queued batches and abort in-flight flushes */
+  signal?: AbortSignal;
+  /**
+   * Behavior for promises of items whose batch is cancelled/aborted or called after abort.
+   * - `'reject'` (default): rejects with an `AbortError` (pre-attaching a noop catch so unawaited
+   *   calls never trigger unhandled-rejection crashes).
+   * - `'ignore'`: resolves with `undefined` instead of rejecting with an `AbortError`.
+   */
+  onAbort?: 'reject' | 'ignore';
+  /** Callback invoked when a batch resolves successfully (not called for aborted batches) */
+  onSuccess?: (result: TResult, items: TItem[]) => void;
+  /** Callback invoked when a batch fails with a non-abort error */
+  onError?: (error: unknown, items: TItem[]) => void;
+}
+
+/**
+ * Return type for `asyncBatchDebounce`
+ */
+export interface AsyncBatchDebouncedFunction<TItem, TResult> extends SymbolDisposable {
+  /** Enqueue an item and return a promise resolving to its batch result (`undefined` if aborted with `onAbort: 'ignore'`) */
+  (item: TItem): Promise<TResult | undefined>;
+  /** Immediately flush queued items (or await the active in-flight batch if empty); resolves `undefined` when idle/empty/aborted */
+  flush(): Promise<TResult | undefined>;
+  /** Cancel queued items and abort all in-flight batches */
+  cancel(reason?: unknown): void;
+  /** Check whether items are currently queued or a batch flush is in-flight */
+  pending(): boolean;
+  /** Alias of `pending()`; consistent across every utility. */
+  isPending(): boolean;
+  /** Number of items currently queued in the buffer (excludes in-flight batches) */
+  size(): number;
+  /** Cancel pending work and detach any external AbortSignal listener */
   dispose(): void;
 }
 

@@ -1,9 +1,15 @@
-import type { AsyncThrottledFunction, AsyncThrottleOptions } from './types';
+import type {
+  AsyncExecutionState,
+  AsyncThrottledFunction,
+  AsyncThrottleOptions
+} from './types';
 import {
   type Deferred,
   attachDispose,
   createAbortError,
+  createAsyncStateStore,
   createDeferred,
+  normalizeRetry,
   settleAbortedDeferred,
   toAbortError
 } from './utils';
@@ -18,6 +24,7 @@ interface InFlightCall<TResult> {
   controller: AbortController;
   deferred: Deferred<TResult>;
   seq: number;
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /**
@@ -27,12 +34,12 @@ interface InFlightCall<TResult> {
  *
  * @param fn - Async function receiving `(signal, ...args)`
  * @param wait - Minimum interval in milliseconds between invocations
- * @param options - Configuration options (`leading`, `trailing`, `signal`, `onAbort`, `abortPrevious`)
+ * @param options - Configuration options (`leading`, `trailing`, `signal`, `onAbort`, `abortPrevious`, `onSuccess`, `onError`, `retry`)
  */
 export function asyncThrottle<TArgs extends unknown[], TResult>(
   fn: (signal: AbortSignal, ...args: TArgs) => Promise<TResult>,
   wait: number,
-  options: AsyncThrottleOptions = {}
+  options: AsyncThrottleOptions<TArgs, TResult> = {}
 ): AsyncThrottledFunction<TArgs, TResult> {
   const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
   const {
@@ -40,9 +47,13 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
     trailing = true,
     signal,
     onAbort = 'reject',
-    abortPrevious = true
+    abortPrevious = true,
+    onSuccess,
+    onError,
+    retry
   } = options;
 
+  const retryConfig = normalizeRetry(retry);
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let lastInvokeTime: number | undefined;
   let queued: QueuedCall<TArgs, TResult> | undefined;
@@ -51,6 +62,25 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
   let lastResult: TResult | undefined;
   let callSeq = 0;
   let lastResultSeq = 0;
+  let executionCount = 0;
+  let errorCount = 0;
+  let cancelGen = 0;
+  let invokeGen = 0;
+  let lastCancelError: Error | undefined;
+  let latestDeferred: Deferred<TResult> | undefined;
+  const stateStore = createAsyncStateStore();
+
+  function pending(): boolean {
+    return timeoutId !== undefined || queued !== undefined || inFlight.size > 0;
+  }
+
+  function syncState(patch?: Partial<AsyncExecutionState>): void {
+    stateStore.update({
+      pending: pending(),
+      running: inFlight.size > 0,
+      ...patch
+    });
+  }
 
   function latestInFlight(): InFlightCall<TResult> | undefined {
     let latest: InFlightCall<TResult> | undefined;
@@ -70,6 +100,13 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
     settleAbortedDeferred(deferred, error, onAbort, replacement);
   }
 
+  function clearRetryTimer(entry: InFlightCall<TResult>): void {
+    if (entry.retryTimer !== undefined) {
+      clearTimeout(entry.retryTimer);
+      entry.retryTimer = undefined;
+    }
+  }
+
   function abortQueued(error: Error, replacement?: Promise<TResult>): void {
     if (!queued) return;
     const current = queued;
@@ -77,14 +114,22 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
     settleAborted(current.deferred, error, replacement);
   }
 
-  function abortInFlight(error: Error, replacement?: Promise<TResult>): void {
+  function abortInFlight(
+    error: Error,
+    replacement?: Promise<TResult>,
+    notify = true
+  ): void {
     const running = Array.from(inFlight);
     inFlight.clear();
     for (const current of running) {
+      clearRetryTimer(current);
       if (!current.controller.signal.aborted) {
         current.controller.abort(error);
       }
       settleAborted(current.deferred, error, replacement);
+    }
+    if (notify && running.length > 0) {
+      syncState();
     }
   }
 
@@ -96,55 +141,147 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
   }
 
   function startCall(call: QueuedCall<TArgs, TResult>, time: number): Promise<TResult> {
+    const gen = cancelGen;
+    const callId = invokeGen;
     if (abortPrevious) {
-      abortInFlight(createAbortError('Superseded by newer call'), call.deferred.promise);
+      abortInFlight(createAbortError('Superseded by newer call'), call.deferred.promise, false);
     }
+    // Abort listeners from the previous call may synchronously cancel or supersede this call.
+    if (call.deferred.settled) {
+      syncState();
+      return call.deferred.promise;
+    }
+    if (cancelGen !== gen || signal?.aborted) {
+      settleAborted(call.deferred, lastCancelError ?? toAbortError(signal?.reason, 'Cancelled'));
+      syncState();
+      return call.deferred.promise;
+    }
+    if (invokeGen !== callId) {
+      settleAborted(
+        call.deferred,
+        createAbortError('Superseded by newer call'),
+        latestDeferred?.promise
+      );
+      syncState();
+      return call.deferred.promise;
+    }
+
     lastInvokeTime = time;
+    executionCount += 1;
 
     const controller = new AbortController();
     const entry: InFlightCall<TResult> = {
       controller,
       deferred: call.deferred,
-      seq: ++callSeq
+      seq: ++callSeq,
+      retryTimer: undefined
     };
     inFlight.add(entry);
+    syncState({ executionCount, lastExecutionTime: time });
 
-    let work: Promise<TResult>;
-    try {
-      work = Promise.resolve(fn.apply(call.thisArg, [controller.signal, ...call.args]));
-    } catch (syncError) {
-      work = Promise.reject(syncError);
-    }
-
-    work.then(
-      (value) => {
-        inFlight.delete(entry);
-        if (entry.deferred.settled || controller.signal.aborted) {
-          return;
-        }
-        // With `abortPrevious: false` calls may finish out of order; keep the newest result.
-        if (entry.seq > lastResultSeq) {
-          lastResultSeq = entry.seq;
-          lastResult = value;
-        }
-        entry.deferred.resolve(value);
-      },
-      (err) => {
-        inFlight.delete(entry);
-        if (entry.deferred.settled) {
-          return;
-        }
-        if (controller.signal.aborted) {
-          settleAborted(
-            entry.deferred,
-            toAbortError(controller.signal.reason, 'Aborted')
-          );
-          return;
-        }
+    const failCall = (err: unknown): void => {
+      inFlight.delete(entry);
+      clearRetryTimer(entry);
+      if (entry.deferred.settled) {
+        syncState();
+        return;
+      }
+      if (controller.signal.aborted) {
+        syncState();
+        settleAborted(
+          entry.deferred,
+          toAbortError(controller.signal.reason, 'Aborted')
+        );
+        return;
+      }
+      errorCount += 1;
+      syncState({ errorCount, lastError: err });
+      try {
+        onError?.(err, ...call.args);
+      } finally {
         entry.deferred.reject(err);
       }
-    );
+    };
 
+    const runAttempt = (attempt: number): void => {
+      if (entry.deferred.settled || controller.signal.aborted) {
+        inFlight.delete(entry);
+        clearRetryTimer(entry);
+        syncState();
+        return;
+      }
+
+      let work: Promise<TResult>;
+      try {
+        work = Promise.resolve(fn.apply(call.thisArg, [controller.signal, ...call.args]));
+      } catch (syncError) {
+        work = Promise.reject(syncError);
+      }
+
+      work.then(
+        (value) => {
+          inFlight.delete(entry);
+          clearRetryTimer(entry);
+          if (entry.deferred.settled || controller.signal.aborted) {
+            syncState();
+            return;
+          }
+          // With `abortPrevious: false` calls may finish out of order; keep the newest result.
+          if (entry.seq > lastResultSeq) {
+            lastResultSeq = entry.seq;
+            lastResult = value;
+          }
+          syncState({ lastError: undefined });
+          try {
+            onSuccess?.(value, ...call.args);
+          } catch (cbErr) {
+            entry.deferred.reject(cbErr);
+            return;
+          }
+          entry.deferred.resolve(value);
+        },
+        (err) => {
+          if (entry.deferred.settled || controller.signal.aborted) {
+            failCall(err);
+            return;
+          }
+          if (retryConfig && attempt < retryConfig.retries) {
+            const nextAttempt = attempt + 1;
+            let allowed = true;
+            let delayMs = 0;
+            try {
+              allowed = retryConfig.shouldRetry
+                ? retryConfig.shouldRetry(err, nextAttempt)
+                : true;
+              if (allowed) {
+                const rawDelay =
+                  typeof retryConfig.delay === 'function'
+                    ? retryConfig.delay(nextAttempt)
+                    : (retryConfig.delay ?? 0);
+                delayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 0;
+              }
+            } catch (hookError) {
+              failCall(hookError);
+              return;
+            }
+            if (allowed) {
+              if (delayMs === 0) {
+                runAttempt(nextAttempt);
+              } else {
+                entry.retryTimer = setTimeout(() => {
+                  entry.retryTimer = undefined;
+                  runAttempt(nextAttempt);
+                }, delayMs);
+              }
+              return;
+            }
+          }
+          failCall(err);
+        }
+      );
+    };
+
+    runAttempt(0);
     return entry.deferred.promise;
   }
 
@@ -155,15 +292,20 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
       const nextCall = queued;
       queued = undefined;
       void startCall(nextCall, Date.now());
+    } else {
+      syncState();
     }
   }
 
   function cancel(reason?: unknown): void {
+    cancelGen += 1;
     clearTimer();
     lastInvokeTime = undefined;
     const abortError = toAbortError(reason, 'Cancelled');
+    lastCancelError = abortError;
     abortQueued(abortError);
-    abortInFlight(abortError);
+    abortInFlight(abortError, undefined, false);
+    syncState();
   }
 
   function flush(): Promise<TResult | undefined> {
@@ -180,10 +322,6 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
     return Promise.resolve(lastResult);
   }
 
-  function pending(): boolean {
-    return timeoutId !== undefined || queued !== undefined || inFlight.size > 0;
-  }
-
   const onSignalAbort = (): void => {
     cancel(signal?.reason);
   };
@@ -194,6 +332,10 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
 
   function dispose(): void {
     cancel();
+    lastResult = undefined;
+    lastCancelError = undefined;
+    latestDeferred = undefined;
+    stateStore.clearListeners();
     if (signal) {
       signal.removeEventListener('abort', onSignalAbort);
     }
@@ -222,6 +364,8 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
     const remaining = normalizedWait - elapsed;
     const deferred = createDeferred<TResult>();
     const call: QueuedCall<TArgs, TResult> = { args, thisArg: this, deferred };
+    invokeGen += 1;
+    latestDeferred = deferred;
 
     if (leading && (remaining <= 0 || remaining > normalizedWait)) {
       clearTimer();
@@ -245,6 +389,7 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
       const delay = remaining <= 0 || remaining > normalizedWait ? normalizedWait : remaining;
       timeoutId = setTimeout(timerExpired, delay);
     }
+    syncState();
 
     return deferred.promise;
   }
@@ -253,6 +398,8 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
   throttled.flush = flush;
   throttled.pending = pending;
   throttled.isPending = pending;
+  throttled.getState = stateStore.getState;
+  throttled.subscribe = stateStore.subscribe;
   throttled.dispose = dispose;
 
   return attachDispose(throttled);

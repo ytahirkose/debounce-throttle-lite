@@ -43,7 +43,9 @@ export function rafThrottle<T extends AnyFunction>(
     ) {
       const rafId = globalThis.requestAnimationFrame(callback);
       cancelScheduled = () => {
-        globalThis.cancelAnimationFrame(rafId);
+        if (typeof globalThis.cancelAnimationFrame === 'function') {
+          globalThis.cancelAnimationFrame(rafId);
+        }
       };
     } else {
       const timerId = setTimeout(callback, 16);
@@ -81,6 +83,7 @@ export function rafThrottle<T extends AnyFunction>(
 
   function dispose(): void {
     cancel();
+    result = undefined;
     if (signal) {
       signal.removeEventListener('abort', onSignalAbort);
     }

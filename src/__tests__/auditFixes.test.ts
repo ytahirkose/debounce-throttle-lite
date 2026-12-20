@@ -191,4 +191,140 @@ describe('audit fixes', () => {
     at.cancel();
     for (const f of [d, t, r, ad, at]) expect(f.isPending()).toBe(false);
   });
+
+  describe('1.6.0 audit hardening', () => {
+    it('debounce and keyedDebounce do not invoke or mark pending when both leading and trailing are false even with maxWait', () => {
+      const fn = jest.fn(() => 'should-not-run');
+      const d = debounce(fn, 100, { leading: false, trailing: false, maxWait: 50 });
+      d();
+      expect(d.pending).toBe(false);
+      jest.advanceTimersByTime(500);
+      expect(fn).not.toHaveBeenCalled();
+
+      const keyFn = jest.fn((_id: string) => 'should-not-run');
+      const getKey = jest.fn((id: string) => id);
+      const kd = keyedDebounce(keyFn, 100, {
+        getKey,
+        leading: false,
+        trailing: false,
+        maxWait: 50
+      });
+      kd('k1');
+      expect(getKey).not.toHaveBeenCalled();
+      expect(kd.size).toBe(0);
+      expect(kd.pending()).toBe(false);
+      jest.advanceTimersByTime(500);
+      expect(keyFn).not.toHaveBeenCalled();
+    });
+
+    it('keyedDebounce handles NaN and non-finite maxKeys safely without unbounded growth', () => {
+      const fn = jest.fn();
+      const kdNaN = keyedDebounce(fn, 100, { getKey: (k: string) => k, maxKeys: NaN });
+      kdNaN('a');
+      expect(kdNaN.size).toBe(0);
+
+      const kdNegInf = keyedDebounce(fn, 100, { getKey: (k: string) => k, maxKeys: -Infinity });
+      kdNegInf('a');
+      expect(kdNegInf.size).toBe(0);
+
+      const kdInf = keyedDebounce(fn, 100, { getKey: (k: string) => k, maxKeys: Infinity });
+      kdInf('a');
+      kdInf('b');
+      expect(kdInf.size).toBe(2);
+      kdInf.dispose();
+    });
+
+    it('dispose() clears retained return values on sync utilities', () => {
+      const big = { payload: 'large' };
+      const d = debounce(() => big, 50, { leading: true });
+      expect(d()).toBe(big);
+      d.dispose();
+      expect(d.flush()).toBeUndefined();
+
+      const t = throttle(() => big, 50, { leading: true });
+      expect(t()).toBe(big);
+      t.dispose();
+      expect(t.flush()).toBeUndefined();
+
+      const r = rafThrottle(() => big);
+      r();
+      expect(r.flush()).toBe(big);
+      r.dispose();
+      expect(r.flush()).toBeUndefined();
+    });
+
+    it('rafThrottle cancel() handles missing cancelAnimationFrame during teardown', () => {
+      let nextId = 1;
+      (globalThis as any).requestAnimationFrame = jest.fn(() => nextId++);
+      (globalThis as any).cancelAnimationFrame = jest.fn();
+
+      const r = rafThrottle(() => 1);
+      r();
+      delete (globalThis as any).cancelAnimationFrame;
+      expect(() => r.cancel()).not.toThrow();
+      expect(r.pending).toBe(false);
+
+      delete (globalThis as any).requestAnimationFrame;
+    });
+
+    it('asyncDebounce guards re-entrant cancel/call triggered inside previous abort listener', async () => {
+      const started: string[] = [];
+      const debounced: ReturnType<typeof asyncDebounce<[string], string>> = asyncDebounce(
+        async (signal: AbortSignal, q: string) => {
+          started.push(q);
+          return new Promise<string>((resolve, reject) => {
+            const timer = setTimeout(() => resolve(`ok:${q}`), 200);
+            signal.addEventListener('abort', () => {
+              clearTimeout(timer);
+              if (q === 'first') {
+                debounced.cancel('reentrant-stop');
+              }
+              reject(signal.reason);
+            });
+          });
+        },
+        10
+      );
+
+      const p1 = debounced('first');
+      await jest.advanceTimersByTimeAsync(10); // 'first' is now in-flight
+      const p2 = debounced('second'); // aborts 'first' -> re-entrantly cancels 'second'
+      const p2Flushed = debounced.flush();
+
+      await expect(p1).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(p2).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(p2Flushed).resolves.toBeUndefined();
+      expect(started).toEqual(['first']);
+      expect(debounced.pending()).toBe(false);
+    });
+
+    it('asyncThrottle guards re-entrant cancel triggered inside previous abort listener', async () => {
+      const started: string[] = [];
+      const throttled: ReturnType<typeof asyncThrottle<[string], string>> = asyncThrottle(
+        async (signal: AbortSignal, q: string) => {
+          started.push(q);
+          return new Promise<string>((resolve, reject) => {
+            const timer = setTimeout(() => resolve(`ok:${q}`), 200);
+            signal.addEventListener('abort', () => {
+              clearTimeout(timer);
+              if (q === 'first') {
+                throttled.cancel('reentrant-stop');
+              }
+              reject(signal.reason);
+            });
+          });
+        },
+        50
+      );
+
+      const p1 = throttled('first');
+      await jest.advanceTimersByTimeAsync(60);
+      const p2 = throttled('second');
+
+      await expect(p1).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(p2).rejects.toMatchObject({ name: 'AbortError' });
+      expect(started).toEqual(['first']);
+      expect(throttled.pending()).toBe(false);
+    });
+  });
 });

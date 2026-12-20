@@ -12,6 +12,7 @@ import { asyncDebounce } from './asyncDebounce';
 import { asyncThrottle } from './asyncThrottle';
 import { rafThrottle } from './rafThrottle';
 import { keyedDebounce } from './keyedDebounce';
+import { batchDebounce, asyncBatchDebounce } from './batchDebounce';
 
 export {
   debounce,
@@ -19,12 +20,16 @@ export {
   asyncDebounce,
   asyncThrottle,
   rafThrottle,
-  keyedDebounce
+  keyedDebounce,
+  batchDebounce,
+  asyncBatchDebounce
 };
 export type {
   DebounceOptions,
   ThrottleOptions,
   DebouncedThrottledFunction,
+  RetryOptions,
+  AsyncExecutionState,
   AsyncDebounceOptions,
   AsyncDebouncedFunction,
   AsyncThrottleOptions,
@@ -33,6 +38,10 @@ export type {
   RafThrottledFunction,
   KeyedDebounceOptions,
   KeyedDebouncedFunction,
+  BatchDebounceOptions,
+  BatchDebouncedFunction,
+  AsyncBatchDebounceOptions,
+  AsyncBatchDebouncedFunction,
   AnyFunction,
   DisposeSymbol,
   SymbolDisposable
@@ -44,5 +53,7 @@ export default {
   asyncDebounce,
   asyncThrottle,
   rafThrottle,
-  keyedDebounce
+  keyedDebounce,
+  batchDebounce,
+  asyncBatchDebounce
 };

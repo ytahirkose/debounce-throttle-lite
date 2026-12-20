@@ -88,6 +88,7 @@ export function throttle<T extends AnyFunction>(
 
   function dispose(): void {
     cancel();
+    result = undefined;
     if (signal) {
       signal.removeEventListener('abort', onSignalAbort);
     }

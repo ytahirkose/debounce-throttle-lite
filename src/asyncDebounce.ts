@@ -1,9 +1,15 @@
-import type { AsyncDebouncedFunction, AsyncDebounceOptions } from './types';
+import type {
+  AsyncDebouncedFunction,
+  AsyncDebounceOptions,
+  AsyncExecutionState
+} from './types';
 import {
   type Deferred,
   attachDispose,
   createAbortError,
+  createAsyncStateStore,
   createDeferred,
+  normalizeRetry,
   settleAbortedDeferred,
   toAbortError
 } from './utils';
@@ -17,6 +23,7 @@ interface QueuedCall<TArgs extends unknown[], TResult> {
 interface InFlightCall<TResult> {
   controller: AbortController;
   deferred: Deferred<TResult>;
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /**
@@ -27,7 +34,7 @@ interface InFlightCall<TResult> {
 export function asyncDebounce<TArgs extends unknown[], TResult>(
   fn: (signal: AbortSignal, ...args: TArgs) => Promise<TResult>,
   wait: number,
-  options: AsyncDebounceOptions = {}
+  options: AsyncDebounceOptions<TArgs, TResult> = {}
 ): AsyncDebouncedFunction<TArgs, TResult> {
   const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
   const {
@@ -35,9 +42,13 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     trailing = true,
     maxWait,
     signal,
-    onAbort = 'reject'
+    onAbort = 'reject',
+    onSuccess,
+    onError,
+    retry
   } = options;
 
+  const retryConfig = normalizeRetry(retry);
   const maxing = maxWait !== undefined;
   const effectiveMaxWait = maxing
     ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
@@ -49,6 +60,25 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   let queued: QueuedCall<TArgs, TResult> | undefined;
   let inFlight: InFlightCall<TResult> | undefined;
   let lastResult: TResult | undefined;
+  let executionCount = 0;
+  let errorCount = 0;
+  let cancelGen = 0;
+  let invokeGen = 0;
+  let lastCancelError: Error | undefined;
+  let latestDeferred: Deferred<TResult> | undefined;
+  const stateStore = createAsyncStateStore();
+
+  function pending(): boolean {
+    return queued !== undefined || inFlight !== undefined;
+  }
+
+  function syncState(patch?: Partial<AsyncExecutionState>): void {
+    stateStore.update({
+      pending: pending(),
+      running: inFlight !== undefined,
+      ...patch
+    });
+  }
 
   /**
    * `replacement` is the promise of the call that took this call's place (or a fallback
@@ -62,6 +92,13 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     settleAbortedDeferred(deferred, error, onAbort, replacement);
   }
 
+  function clearRetryTimer(entry: InFlightCall<TResult>): void {
+    if (entry.retryTimer !== undefined) {
+      clearTimeout(entry.retryTimer);
+      entry.retryTimer = undefined;
+    }
+  }
+
   function abortQueued(error: Error, replacement?: Promise<TResult>): void {
     if (!queued) return;
     const current = queued;
@@ -69,63 +106,165 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     settleAborted(current.deferred, error, replacement);
   }
 
-  function abortInFlight(error: Error, replacement?: Promise<TResult>): void {
+  function abortInFlight(
+    error: Error,
+    replacement?: Promise<TResult>,
+    notify = true
+  ): void {
     if (!inFlight) return;
     const current = inFlight;
     inFlight = undefined;
+    clearRetryTimer(current);
     if (!current.controller.signal.aborted) {
       current.controller.abort(error);
     }
     settleAborted(current.deferred, error, replacement);
+    if (notify) {
+      syncState();
+    }
   }
 
   function startCall(call: QueuedCall<TArgs, TResult>, time: number): Promise<TResult> {
-    abortInFlight(createAbortError('Superseded by newer call'), call.deferred.promise);
+    const gen = cancelGen;
+    const callId = invokeGen;
+    abortInFlight(createAbortError('Superseded by newer call'), call.deferred.promise, false);
+    // Abort listeners from the previous call may synchronously cancel or supersede this call.
+    if (call.deferred.settled) {
+      syncState();
+      return call.deferred.promise;
+    }
+    if (cancelGen !== gen || signal?.aborted) {
+      settleAborted(call.deferred, lastCancelError ?? toAbortError(signal?.reason, 'Cancelled'));
+      syncState();
+      return call.deferred.promise;
+    }
+    if (invokeGen !== callId) {
+      settleAborted(
+        call.deferred,
+        createAbortError('Superseded by newer call'),
+        latestDeferred?.promise
+      );
+      syncState();
+      return call.deferred.promise;
+    }
+
     lastInvokeTime = time;
+    executionCount += 1;
 
     const controller = new AbortController();
     const entry: InFlightCall<TResult> = {
       controller,
-      deferred: call.deferred
+      deferred: call.deferred,
+      retryTimer: undefined
     };
     inFlight = entry;
+    syncState({ executionCount, lastExecutionTime: time });
 
-    let work: Promise<TResult>;
-    try {
-      work = Promise.resolve(fn.apply(call.thisArg, [controller.signal, ...call.args]));
-    } catch (syncError) {
-      work = Promise.reject(syncError);
-    }
-
-    work.then(
-      (value) => {
-        if (inFlight === entry) {
-          inFlight = undefined;
-        }
-        if (entry.deferred.settled || controller.signal.aborted) {
-          return;
-        }
-        lastResult = value;
-        entry.deferred.resolve(value);
-      },
-      (err) => {
-        if (inFlight === entry) {
-          inFlight = undefined;
-        }
-        if (entry.deferred.settled) {
-          return;
-        }
-        if (controller.signal.aborted) {
-          settleAborted(
-            entry.deferred,
-            toAbortError(controller.signal.reason, 'Aborted')
-          );
-          return;
-        }
+    const failCall = (err: unknown): void => {
+      if (inFlight === entry) {
+        inFlight = undefined;
+      }
+      clearRetryTimer(entry);
+      if (entry.deferred.settled) {
+        syncState();
+        return;
+      }
+      if (controller.signal.aborted) {
+        syncState();
+        settleAborted(
+          entry.deferred,
+          toAbortError(controller.signal.reason, 'Aborted')
+        );
+        return;
+      }
+      errorCount += 1;
+      syncState({ errorCount, lastError: err });
+      try {
+        onError?.(err, ...call.args);
+      } finally {
         entry.deferred.reject(err);
       }
-    );
+    };
 
+    const runAttempt = (attempt: number): void => {
+      if (entry.deferred.settled || controller.signal.aborted) {
+        if (inFlight === entry) {
+          inFlight = undefined;
+        }
+        clearRetryTimer(entry);
+        syncState();
+        return;
+      }
+
+      let work: Promise<TResult>;
+      try {
+        work = Promise.resolve(fn.apply(call.thisArg, [controller.signal, ...call.args]));
+      } catch (syncError) {
+        work = Promise.reject(syncError);
+      }
+
+      work.then(
+        (value) => {
+          if (inFlight === entry) {
+            inFlight = undefined;
+          }
+          clearRetryTimer(entry);
+          if (entry.deferred.settled || controller.signal.aborted) {
+            syncState();
+            return;
+          }
+          lastResult = value;
+          syncState({ lastError: undefined });
+          try {
+            onSuccess?.(value, ...call.args);
+          } catch (cbErr) {
+            entry.deferred.reject(cbErr);
+            return;
+          }
+          entry.deferred.resolve(value);
+        },
+        (err) => {
+          if (entry.deferred.settled || controller.signal.aborted) {
+            failCall(err);
+            return;
+          }
+          if (retryConfig && attempt < retryConfig.retries) {
+            const nextAttempt = attempt + 1;
+            let allowed = true;
+            let delayMs = 0;
+            try {
+              allowed = retryConfig.shouldRetry
+                ? retryConfig.shouldRetry(err, nextAttempt)
+                : true;
+              if (allowed) {
+                const rawDelay =
+                  typeof retryConfig.delay === 'function'
+                    ? retryConfig.delay(nextAttempt)
+                    : (retryConfig.delay ?? 0);
+                delayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 0;
+              }
+            } catch (hookError) {
+              failCall(hookError);
+              return;
+            }
+            if (allowed) {
+              if (delayMs === 0) {
+                runAttempt(nextAttempt);
+              } else {
+                entry.retryTimer = setTimeout(() => {
+                  entry.retryTimer = undefined;
+                  runAttempt(nextAttempt);
+                }, delayMs);
+              }
+              return;
+            }
+          }
+          failCall(err);
+        }
+      );
+    };
+
+    runAttempt(0);
     return entry.deferred.promise;
   }
 
@@ -170,12 +309,15 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   }
 
   function cancel(reason?: unknown): void {
+    cancelGen += 1;
     clearTimer();
     lastInvokeTime = 0;
     lastCallTime = undefined;
     const abortError = toAbortError(reason, 'Cancelled');
+    lastCancelError = abortError;
     abortQueued(abortError);
-    abortInFlight(abortError);
+    abortInFlight(abortError, undefined, false);
+    syncState();
   }
 
   function flush(): Promise<TResult | undefined> {
@@ -191,10 +333,6 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     return Promise.resolve(lastResult);
   }
 
-  function pending(): boolean {
-    return queued !== undefined || inFlight !== undefined;
-  }
-
   const onSignalAbort = (): void => {
     cancel(signal?.reason);
   };
@@ -205,6 +343,10 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
 
   function dispose(): void {
     cancel();
+    lastResult = undefined;
+    lastCancelError = undefined;
+    latestDeferred = undefined;
+    stateStore.clearListeners();
     if (signal) {
       signal.removeEventListener('abort', onSignalAbort);
     }
@@ -229,6 +371,9 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     const hadActiveTimer = timeoutId !== undefined;
     const deferred = createDeferred<TResult>();
     const call: QueuedCall<TArgs, TResult> = { args, thisArg: this, deferred };
+    const gen = cancelGen;
+    const callId = ++invokeGen;
+    latestDeferred = deferred;
 
     clearTimer();
     lastCallTime = time;
@@ -242,8 +387,20 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
           return startCall(call, time);
         }
         abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
-        abortInFlight(createAbortError('Superseded by newer call'), deferred.promise);
+        abortInFlight(createAbortError('Superseded by newer call'), deferred.promise, false);
+        if (cancelGen !== gen || signal?.aborted) {
+          clearTimer();
+          settleAborted(deferred, lastCancelError ?? toAbortError(signal?.reason, 'Cancelled'));
+          syncState();
+          return deferred.promise;
+        }
+        if (invokeGen !== callId) {
+          settleAborted(deferred, createAbortError('Superseded by newer call'), latestDeferred?.promise);
+          syncState();
+          return deferred.promise;
+        }
         queued = call;
+        syncState();
         return deferred.promise;
       }
 
@@ -266,9 +423,21 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     }
 
     abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
-    abortInFlight(createAbortError('Superseded by newer call'), deferred.promise);
+    abortInFlight(createAbortError('Superseded by newer call'), deferred.promise, false);
+    if (cancelGen !== gen || signal?.aborted) {
+      clearTimer();
+      settleAborted(deferred, lastCancelError ?? toAbortError(signal?.reason, 'Cancelled'));
+      syncState();
+      return deferred.promise;
+    }
+    if (invokeGen !== callId) {
+      settleAborted(deferred, createAbortError('Superseded by newer call'), latestDeferred?.promise);
+      syncState();
+      return deferred.promise;
+    }
     queued = call;
     timeoutId = setTimeout(timerExpired, nextDelay(time));
+    syncState();
     return deferred.promise;
   }
 
@@ -276,6 +445,8 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   debounced.flush = flush;
   debounced.pending = pending;
   debounced.isPending = pending;
+  debounced.getState = stateStore.getState;
+  debounced.subscribe = stateStore.subscribe;
   debounced.dispose = dispose;
 
   return attachDispose(debounced);

@@ -1,8 +1,39 @@
-import { debounce, asyncThrottle, keyedDebounce, type DebouncedThrottledFunction } from 'debounce-throttle-lite';
+import {
+  debounce,
+  asyncThrottle,
+  keyedDebounce,
+  batchDebounce,
+  asyncBatchDebounce,
+  type DebouncedThrottledFunction,
+  type AsyncExecutionState
+} from 'debounce-throttle-lite';
+import {
+  useDebouncedValue,
+  useThrottledValue,
+  useDebouncedCallback,
+  useAsyncDebounce
+} from 'debounce-throttle-lite/react';
 
 const d: DebouncedThrottledFunction<(x: number) => number> = debounce((x: number) => x * 2, 10);
 const pending: boolean = d.pending;
 const isPending: boolean = d.isPending();
-const t = asyncThrottle(async (_signal: AbortSignal, q: string) => q, 10, { abortPrevious: false });
+const t = asyncThrottle(async (_signal: AbortSignal, q: string) => q, 10, {
+  abortPrevious: false,
+  retry: { retries: 2, delay: (a) => a * 10, shouldRetry: () => true },
+  onSuccess: () => {},
+  onError: () => {}
+});
+const st: AsyncExecutionState = t.getState();
+const unsub: () => void = t.subscribe(() => {});
 const k = keyedDebounce((id: string) => id, 10, { getKey: (id) => id, maxKeys: 5 });
-void [pending, isPending, t, k];
+const b = batchDebounce((items: string[]) => items.join(''), 10, { maxSize: 4, maxWait: 50 });
+const ab = asyncBatchDebounce(async (_signal: AbortSignal, items: number[]) => items.length, 10, {
+  maxSize: 5,
+  onAbort: 'ignore'
+});
+const v1: string = useDebouncedValue('a', 10);
+const v2: number = useThrottledValue(1, 10);
+const cb = useDebouncedCallback((x: string) => x.length, 10);
+const ad = useAsyncDebounce(async (_signal: AbortSignal, q: string) => q, 10);
+const adState: AsyncExecutionState = ad.state;
+void [pending, isPending, st, unsub, k, b, ab, v1, v2, cb, adState];

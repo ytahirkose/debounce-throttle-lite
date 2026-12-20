@@ -6,9 +6,9 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/LICENSE)
 
-Tiny, zero-dependency TypeScript `debounce`, `asyncDebounce`, `throttle`, `asyncThrottle`, `rafThrottle`, and `keyedDebounce` utilities (~3.3 KB min+gzip for the full UMD bundle; tree-shakeable ESM) with race-condition `AbortController` cancellation, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `AbortSignal` support.
+Zero-dependency TypeScript `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, `keyedDebounce`, and `rafThrottle` utilities (~5.1 KB min+gzip for the full UMD bundle; tree-shakeable ESM), plus optional zero-dep React 18/19 hooks (`debounce-throttle-lite/react`). Features race-condition `AbortController` cancellation, `AbortSignal`-aware retries, `useSyncExternalStore`-compatible observable state, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `llms.txt`.
 
-**[Live Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)** · **[Full Guide →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md)** · **[Changelog →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/CHANGELOG.md)**
+**[Live Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)** · **[Full Guide →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md)** · **[llms.txt →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/llms.txt)** · **[Changelog →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/CHANGELOG.md)**
 
 ## Install
 
@@ -23,15 +23,28 @@ import { debounce, asyncDebounce, throttle } from 'debounce-throttle-lite';
 
 const controller = new AbortController();
 
-// Race-safe async search: automatically aborts stale queued OR in-flight requests!
+// Race-safe async search: aborts stale queued OR in-flight requests + AbortSignal-aware retry!
 const searchUsers = asyncDebounce(
   async (signal: AbortSignal, query: string) => {
     const res = await fetch(`/api/users?q=${encodeURIComponent(query)}`, { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   },
   250,
-  { maxWait: 1000, signal: controller.signal }
+  {
+    maxWait: 1000,
+    signal: controller.signal,
+    retry: { retries: 2, delay: (attempt) => attempt * 150 },
+    onSuccess: (data, query) => console.log('Loaded', query, data),
+    onError: (err) => console.error('Search failed', err)
+  }
 );
+
+// useSyncExternalStore-compatible observable state
+const unsubscribe = searchUsers.subscribe(() => {
+  console.log(searchUsers.getState());
+  // { pending, running, executionCount, errorCount, lastError, lastExecutionTime }
+});
 
 // Sync debounce & throttle
 const saveDraft = debounce((text: string) => localStorage.setItem('draft', text), 300, {
@@ -43,21 +56,105 @@ saveDraft('hello');
 console.log(saveDraft.pending);       // true (sync property)
 console.log(searchUsers.pending());   // boolean (async method: queued or in-flight)
 console.log(saveDraft.isPending());   // isPending() is a method on every utility
-controller.abort();                   // aborts all pending & in-flight work
+unsubscribe();
+controller.abort();                   // aborts all pending, retrying & in-flight work
 ```
+
+## AI Token Batching & Bulk Writes
+
+```ts
+import { asyncBatchDebounce } from 'debounce-throttle-lite';
+
+const sendTokens = asyncBatchDebounce(
+  async (signal: AbortSignal, tokens: string[]) => {
+    await fetch('/api/stream-log', {
+      method: 'POST',
+      body: JSON.stringify({ text: tokens.join('') }),
+      signal
+    });
+    return tokens.length;
+  },
+  80,
+  {
+    maxSize: 32,   // flush immediately once 32 token deltas accumulate
+    maxWait: 250,  // guarantee flush at least every 250ms during continuous streams
+    onAbort: 'ignore',
+    onSuccess: (count) => console.log(`flushed ${count} tokens`),
+    onError: (err, batch) => console.error(`failed ${batch.length} tokens`, err)
+  }
+);
+
+sendTokens('Hello');
+sendTokens(' world');
+```
+
+## Optional React 18/19 Hooks (`debounce-throttle-lite/react`)
+
+`"use client";` is prepended at byte 0 of both ESM and CJS outputs. The core entrypoint remains 100% framework-agnostic and Server-Component safe; `react >= 18` is an optional peer dependency.
+
+```tsx
+import { useState } from 'react';
+import { useAsyncDebounce, useDebouncedValue } from 'debounce-throttle-lite/react';
+
+export function SearchBox() {
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 250);
+
+  const search = useAsyncDebounce(
+    async (signal, q: string) => {
+      const res = await fetch(`/api/users?q=${encodeURIComponent(q)}`, { signal });
+      return res.json();
+    },
+    250,
+    { retry: { retries: 2, delay: (a) => a * 100 } }
+  );
+
+  return (
+    <div>
+      <input
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          void search(e.target.value);
+        }}
+      />
+      <span>{search.state.running ? 'Searching…' : `Idle (${debouncedQuery})`}</span>
+    </div>
+  );
+}
+```
+
+## Comparison
+
+| Feature | `debounce-throttle-lite` | `@tanstack/pacer` | `es-toolkit` |
+|---|---|---|---|
+| Runtime dependencies | Zero | Zero (core) | Zero |
+| Core bundle focus | Tiny dedicated package (~5.1 KB min+gzip UMD all-in) | Full rate-limiting/queueing suite | Broad general utility library |
+| Sync `debounce` / `throttle` + `AbortSignal` | Built-in | Built-in | Built-in |
+| Race-safe `asyncDebounce` / `asyncThrottle` (per-call `AbortController`) | Built-in | Built-in | — |
+| `AbortSignal`-aware retry + backoff | Built-in | — (separate ecosystem) | `retry` utility (separate) |
+| `useSyncExternalStore` state (`.getState()` / `.subscribe()`) | Built-in | Built-in (Store) | — |
+| `batchDebounce` / `asyncBatchDebounce` | Built-in | Batcher classes | — |
+| `keyedDebounce` (auto-GC `Map` + LRU flush) | Built-in | — | — |
+| `rafThrottle` (with SSR fallback) | Built-in | — | — |
+| React 18/19 hooks | Optional `./react` subpath | Separate `@tanstack/react-pacer` | — |
+| Explicit Resource Management (`[Symbol.dispose]`) | Built-in (lib-safe conditional type) | — | — |
+| AI agent files (`llms.txt`, `AGENTS.md`, `SKILL.md`) | Built-in | — | — |
 
 ## API Reference
 
 | Export / Member | Signature / Type | Description |
 |-----------------|------------------|-------------|
-| `asyncDebounce(fn, wait, opts?)` | `fn(signal, ...args) => Promise<R>` | Race-safe async debounce aborting stale queued & in-flight `AbortController`s |
-| `asyncThrottle(fn, wait, opts?)` | `fn(signal, ...args) => Promise<R>` | Race-safe async throttle (`leading`, `trailing`, `onAbort`, `signal`, `abortPrevious` — default `true` aborts a still-running call when the next one starts) |
 | `debounce(fn, wait, opts?)` | `opts?: { leading?, trailing?, maxWait?, signal? }` | Delays execution until `wait` ms after last call |
 | `throttle(fn, wait, opts?)` | `opts?: { leading?, trailing?, signal? }` | Limits execution to at most once per `wait` ms |
-| `rafThrottle(fn, opts?)` | `opts?: { signal? }` | Coalesces calls once per `requestAnimationFrame` (`setTimeout(..., 16)` fallback) |
-| `keyedDebounce(fn, wait, opts)` | `opts: { getKey, maxKeys?, ...DebounceOptions }` | Per-key debounce with auto-GC `Map` (`size === 0` after settle), per-key results & `maxKeys` eviction (evicted key's pending call is flushed) |
-| `onAbort` | `'reject' \| 'ignore'` | Async variants: `'reject'` (default) rejects dropped calls with `AbortError`; `'ignore'` settles a superseded call like the call that replaced it (resolves `undefined` after `.cancel()`/abort) |
-| `.pending` / `.pending(key?)` | `boolean` / `() => boolean` | Sync property on `debounce`/`throttle`/`rafThrottle`; method on async & keyed variants |
+| `asyncDebounce(fn, wait, opts?)` | `fn(signal, ...args) => Promise<R>` | Race-safe async debounce with `onAbort`, `onSuccess`, `onError`, `retry`, `.getState()`, `.subscribe()` |
+| `asyncThrottle(fn, wait, opts?)` | `fn(signal, ...args) => Promise<R>` | Race-safe async throttle with `abortPrevious` (default `true`), `onAbort`, `onSuccess`, `onError`, `retry`, `.getState()`, `.subscribe()` |
+| `batchDebounce(fn, wait, opts?)` | `fn(items: T[]) => R` | Sync burst batcher (`maxSize`, `maxWait`, `signal`, `onSuccess`, `onError`, `.size()`) |
+| `asyncBatchDebounce(fn, wait, opts?)` | `fn(signal, items: T[]) => Promise<R>` | Async burst batcher (`maxSize`, `maxWait`, `signal`, `onAbort`, `onSuccess`, `onError`, `.size()`) |
+| `keyedDebounce(fn, wait, opts)` | `opts: { getKey, maxKeys?, ...DebounceOptions }` | Per-key debounce with auto-GC `Map` & LRU eviction flush |
+| `rafThrottle(fn, opts?)` | `opts?: { signal? }` | Coalesces calls once per `requestAnimationFrame` (`setTimeout(..., 16)` SSR fallback) |
+| `debounce-throttle-lite/react` | `useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useAsyncDebounce` | Optional React 18/19 StrictMode & SSR-safe hooks (`"use client";`) |
+| `.pending` / `.pending(key?)` | `boolean` / `() => boolean` | Property on `debounce`/`throttle`/`rafThrottle`; method on async, batch & keyed variants |
 | `.isPending()` / `.isPending(key?)` | `() => boolean` | Method form available on every utility |
 | `.flush()` / `.cancel()` / `.dispose()` | Control & cleanup methods | Flush, cancel, or dispose timers + detach `AbortSignal` listeners (`[Symbol.dispose]`) |
 
@@ -65,15 +162,22 @@ controller.abort();                   // aborts all pending & in-flight work
 
 ```html
 <script src="https://unpkg.com/debounce-throttle-lite"></script>
-<script>const { debounce } = window.DebounceThrottle;</script>
+<script>const { debounce, batchDebounce } = window.DebounceThrottle;</script>
 ```
 
 Bundlers can also import the UMD build via `debounce-throttle-lite/umd`.
 
+## AI & Security Resources
+
+- **[llms.txt →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/llms.txt)** (also exported at `debounce-throttle-lite/llms.txt`)
+- **[AGENTS.md →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/AGENTS.md)**
+- **[Agent Skill (`SKILL.md`) →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/skills/debounce-throttle-lite/SKILL.md)**
+- **[Security Policy →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/SECURITY.md)**
+
 ## Documentation & Links
 
 - **[Full Guide, Async Race Lab & Framework Examples →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md)**
-- **[Interactive 3-Lane Timeline & Race Lab Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)**
+- **[Interactive Timeline & Race Lab Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)**
 - **[Report Issues →](https://github.com/ytahirkose/debounce-throttle-lite/issues)**
 
 ## License

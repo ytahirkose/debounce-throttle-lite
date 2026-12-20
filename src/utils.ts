@@ -1,3 +1,5 @@
+import type { AsyncExecutionState, RetryOptions } from './types';
+
 export interface Deferred<T> {
   promise: Promise<T>;
   resolve: (value: T | PromiseLike<T>) => void;
@@ -14,6 +16,9 @@ export function createAbortError(message = 'Aborted'): Error {
 export function toAbortError(reason: unknown, fallbackMessage: string): Error {
   if (reason instanceof Error) {
     return reason;
+  }
+  if (typeof DOMException !== 'undefined' && reason instanceof DOMException) {
+    return createAbortError(reason.message || fallbackMessage);
   }
   if (typeof reason === 'string' && reason.length > 0) {
     return createAbortError(reason);
@@ -77,8 +82,95 @@ export function settleAbortedDeferred<T>(
 }
 
 export function attachDispose<T extends { dispose: () => void }>(target: T): T {
-  if (typeof Symbol !== 'undefined' && 'dispose' in Symbol) {
+  if (
+    typeof Symbol !== 'undefined' &&
+    'dispose' in Symbol &&
+    typeof Symbol.dispose === 'symbol'
+  ) {
     (target as unknown as Record<symbol, () => void>)[Symbol.dispose] = target.dispose;
   }
   return target;
+}
+
+export interface NormalizedRetry {
+  retries: number;
+  delay?: number | ((attempt: number) => number);
+  shouldRetry?: (error: unknown, attempt: number) => boolean;
+}
+
+export function normalizeRetry(retry?: number | RetryOptions): NormalizedRetry | undefined {
+  if (retry === undefined) {
+    return undefined;
+  }
+  if (typeof retry === 'number') {
+    const count = Number.isFinite(retry) ? Math.max(0, Math.floor(retry)) : 0;
+    return count > 0 ? { retries: count } : undefined;
+  }
+  const count = Number.isFinite(retry.retries) ? Math.max(0, Math.floor(retry.retries)) : 0;
+  return count > 0
+    ? { retries: count, delay: retry.delay, shouldRetry: retry.shouldRetry }
+    : undefined;
+}
+
+export const INITIAL_ASYNC_STATE: AsyncExecutionState = Object.freeze({
+  pending: false,
+  running: false,
+  executionCount: 0,
+  errorCount: 0,
+  lastError: undefined,
+  lastExecutionTime: undefined
+});
+
+export interface AsyncStateStore {
+  getState: () => AsyncExecutionState;
+  subscribe: (listener: () => void) => () => void;
+  update: (patch: Partial<AsyncExecutionState>) => void;
+  clearListeners: () => void;
+}
+
+export function createAsyncStateStore(): AsyncStateStore {
+  let state: AsyncExecutionState = INITIAL_ASYNC_STATE;
+  const listeners = new Set<() => void>();
+
+  return {
+    getState: () => state,
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update(patch: Partial<AsyncExecutionState>): void {
+      const next: AsyncExecutionState = {
+        pending: patch.pending !== undefined ? patch.pending : state.pending,
+        running: patch.running !== undefined ? patch.running : state.running,
+        executionCount:
+          patch.executionCount !== undefined ? patch.executionCount : state.executionCount,
+        errorCount: patch.errorCount !== undefined ? patch.errorCount : state.errorCount,
+        lastError: 'lastError' in patch ? patch.lastError : state.lastError,
+        lastExecutionTime:
+          'lastExecutionTime' in patch ? patch.lastExecutionTime : state.lastExecutionTime
+      };
+
+      if (
+        next.pending === state.pending &&
+        next.running === state.running &&
+        next.executionCount === state.executionCount &&
+        next.errorCount === state.errorCount &&
+        Object.is(next.lastError, state.lastError) &&
+        next.lastExecutionTime === state.lastExecutionTime
+      ) {
+        return;
+      }
+
+      state = Object.freeze(next);
+      if (listeners.size === 0) return;
+      for (const listener of Array.from(listeners)) {
+        listener();
+      }
+    },
+    clearListeners(): void {
+      listeners.clear();
+    }
+  };
 }

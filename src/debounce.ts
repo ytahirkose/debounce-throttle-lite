@@ -133,6 +133,7 @@ export function debounce<T extends AnyFunction>(
 
   function dispose(): void {
     cancel();
+    result = undefined;
     if (signal) {
       signal.removeEventListener('abort', onSignalAbort);
     }
@@ -144,11 +145,19 @@ export function debounce<T extends AnyFunction>(
       return result;
     }
 
+    if (!leading && !trailing) {
+      return result;
+    }
+
     const time = Date.now();
     const isInvoking = shouldInvoke(time);
+    const willInvokeNow = isInvoking && (timeoutId === undefined ? leading : maxing);
 
-    lastArgs = args;
-    lastThis = this;
+    // Avoid retaining args/this during a leading-only cooldown when they will never run.
+    if (trailing || willInvokeNow) {
+      lastArgs = args;
+      lastThis = this;
+    }
     lastCallTime = time;
 
     if (isInvoking) {
