@@ -4,6 +4,8 @@ import {
   keyedDebounce,
   batchDebounce,
   asyncBatchDebounce,
+  rateLimit,
+  type RateLimitedFunction,
   type DebouncedThrottledFunction,
   type AsyncExecutionState
 } from 'debounce-throttle-lite';
@@ -11,6 +13,7 @@ import {
   useDebouncedValue,
   useThrottledValue,
   useDebouncedCallback,
+  useThrottledCallback,
   useAsyncDebounce
 } from 'debounce-throttle-lite/react';
 
@@ -31,9 +34,17 @@ const ab = asyncBatchDebounce(async (_signal: AbortSignal, items: number[]) => i
   maxSize: 5,
   onAbort: 'ignore'
 });
-const v1: string = useDebouncedValue('a', 10);
+const v1: string = useDebouncedValue('a', 10, { equalityFn: (a, b) => a === b });
 const v2: number = useThrottledValue(1, 10);
 const cb = useDebouncedCallback((x: string) => x.length, 10);
 const ad = useAsyncDebounce(async (_signal: AbortSignal, q: string) => q, 10);
 const adState: AsyncExecutionState = ad.state;
-void [pending, isPending, st, unsub, k, b, ab, v1, v2, cb, adState];
+const rl: RateLimitedFunction<(x: number) => number> = rateLimit((x: number) => x, {
+  limit: 3,
+  window: 1000,
+  windowType: 'fixed',
+  onReject: (x) => void x.toFixed()
+});
+const left: number = rl.remaining();
+const tcb = useThrottledCallback((x: number) => x, 10);
+void [pending, isPending, st, unsub, k, b, ab, v1, v2, cb, adState, left, tcb];

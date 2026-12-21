@@ -61,7 +61,7 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
-    "lint": "eslint src/**/*.ts",
+    "lint": "eslint \"src/**/*.ts\" scripts",
     "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build && npm run test:dist",
     "test:dist": "node scripts/smoke-dist.mjs"
   },

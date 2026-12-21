@@ -1,7 +1,8 @@
 /**
  * debounce-throttle-lite
  *
- * Lightweight debounce and throttle utilities with TypeScript support
+ * Lightweight, zero-dependency debounce, throttle, rate-limit and batching utilities
+ * (sync + async with AbortSignal) with TypeScript support
  *
  * @author Yasar Tahir Kose
  */
@@ -13,6 +14,7 @@ import { asyncThrottle } from './asyncThrottle';
 import { rafThrottle } from './rafThrottle';
 import { keyedDebounce } from './keyedDebounce';
 import { batchDebounce, asyncBatchDebounce } from './batchDebounce';
+import { rateLimit } from './rateLimit';
 
 export {
   debounce,
@@ -22,7 +24,8 @@ export {
   rafThrottle,
   keyedDebounce,
   batchDebounce,
-  asyncBatchDebounce
+  asyncBatchDebounce,
+  rateLimit
 };
 export type {
   DebounceOptions,
@@ -42,6 +45,8 @@ export type {
   BatchDebouncedFunction,
   AsyncBatchDebounceOptions,
   AsyncBatchDebouncedFunction,
+  RateLimitOptions,
+  RateLimitedFunction,
   AnyFunction,
   DisposeSymbol,
   SymbolDisposable
@@ -55,5 +60,6 @@ export default {
   rafThrottle,
   keyedDebounce,
   batchDebounce,
-  asyncBatchDebounce
+  asyncBatchDebounce,
+  rateLimit
 };

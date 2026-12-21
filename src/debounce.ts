@@ -1,5 +1,5 @@
 import { AnyFunction, DebounceOptions, DebouncedThrottledFunction } from './types';
-import { attachDispose } from './utils';
+import { attachDispose, normalizeDelay } from './utils';
 
 /**
  * Creates a debounced function that delays invoking func until after wait milliseconds
@@ -21,7 +21,7 @@ export function debounce<T extends AnyFunction>(
   wait: number,
   options: DebounceOptions = {}
 ): DebouncedThrottledFunction<T> {
-  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  const normalizedWait = normalizeDelay(wait);
   const {
     leading = false,
     trailing = true,
@@ -29,9 +29,9 @@ export function debounce<T extends AnyFunction>(
     signal
   } = options;
 
-  const maxing = maxWait !== undefined;
+  const maxing = maxWait !== undefined && maxWait !== Infinity;
   const effectiveMaxWait = maxing
-    ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
+    ? Math.max(normalizeDelay(maxWait), normalizedWait)
     : 0;
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;

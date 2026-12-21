@@ -7,6 +7,7 @@ import type {
 import {
   type Deferred,
   attachDispose,
+  normalizeDelay,
   createDeferred,
   settleAbortedDeferred,
   toAbortError
@@ -28,19 +29,33 @@ function normalizeMaxSize(maxSize?: number): number {
  * Creates a debounced batching function that collects rapid item bursts
  * (e.g. LLM token deltas, analytics events, WebSocket frames) and invokes `fn(items)`
  * once `maxSize` is reached or `wait` / `maxWait` milliseconds elapse.
+ *
+ * @param fn - Receives the buffered items (in call order)
+ * @param wait - Milliseconds of inactivity before flushing
+ * @param options - `maxSize`, `maxWait`, `signal`, `onSuccess`, `onError`
+ * @returns A function enqueueing one item per call, plus `.flush()`, `.cancel()`, `.pending()`,
+ *   `.isPending()`, `.size()`, `.dispose()`
+ *
+ * @example
+ * ```typescript
+ * // Render streamed LLM tokens in chunks instead of once per token.
+ * const appendTokens = batchDebounce((tokens: string[]) => output.append(tokens.join('')), 16, { maxWait: 50 });
+ * for await (const token of stream) appendTokens(token);
+ * appendTokens.flush();
+ * ```
  */
 export function batchDebounce<TItem, TResult = void>(
   fn: (items: TItem[]) => TResult,
   wait: number,
   options: BatchDebounceOptions<TItem, TResult> = {}
 ): BatchDebouncedFunction<TItem, TResult> {
-  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  const normalizedWait = normalizeDelay(wait);
   const { maxSize, maxWait, signal, onSuccess, onError } = options;
 
   const effectiveMaxSize = normalizeMaxSize(maxSize);
-  const maxing = maxWait !== undefined;
+  const maxing = maxWait !== undefined && maxWait !== Infinity;
   const effectiveMaxWait = maxing
-    ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
+    ? Math.max(normalizeDelay(maxWait), normalizedWait)
     : 0;
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -173,13 +188,29 @@ export function batchDebounce<TItem, TResult = void>(
  * Distinct flushed batches run independently without aborting earlier batches so
  * no buffered items are lost; `.cancel()`, `.dispose()`, and external `signal`
  * abort both queued items and all in-flight batches.
+ *
+ * @param fn - Async function receiving `(signal, items)`
+ * @param wait - Milliseconds of inactivity before flushing
+ * @param options - `maxSize`, `maxWait`, `signal`, `onAbort`, `onSuccess`, `onError`
+ * @returns A function returning a promise for the item's batch result, plus `.flush()`,
+ *   `.cancel()`, `.pending()`, `.isPending()`, `.size()`, `.dispose()`
+ *
+ * @example
+ * ```typescript
+ * const embed = asyncBatchDebounce(
+ *   (signal, texts: string[]) => embeddingsApi.create({ input: texts }, { signal }),
+ *   20,
+ *   { maxSize: 64 }
+ * );
+ * const [a, b] = await Promise.all([embed('hello'), embed('world')]); // one request
+ * ```
  */
 export function asyncBatchDebounce<TItem, TResult>(
   fn: (signal: AbortSignal, items: TItem[]) => Promise<TResult>,
   wait: number,
   options: AsyncBatchDebounceOptions<TItem, TResult> = {}
 ): AsyncBatchDebouncedFunction<TItem, TResult> {
-  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  const normalizedWait = normalizeDelay(wait);
   const {
     maxSize,
     maxWait,
@@ -190,9 +221,9 @@ export function asyncBatchDebounce<TItem, TResult>(
   } = options;
 
   const effectiveMaxSize = normalizeMaxSize(maxSize);
-  const maxing = maxWait !== undefined;
+  const maxing = maxWait !== undefined && maxWait !== Infinity;
   const effectiveMaxWait = maxing
-    ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
+    ? Math.max(normalizeDelay(maxWait), normalizedWait)
     : 0;
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -273,11 +304,15 @@ export function asyncBatchDebounce<TItem, TResult>(
           settleAborted(entry.deferred, toAbortError(controller.signal.reason, 'Aborted'));
           return;
         }
+        // A throwing `onError` must not escape as an unhandled rejection; like a throwing
+        // `onSuccess`, its error becomes the batch promise rejection.
+        let rejection: unknown = err;
         try {
           onError?.(err, items);
-        } finally {
-          entry.deferred.reject(err);
+        } catch (cbErr) {
+          rejection = cbErr;
         }
+        entry.deferred.reject(rejection);
       }
     );
 

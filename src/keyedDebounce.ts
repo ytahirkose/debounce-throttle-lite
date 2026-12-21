@@ -1,5 +1,5 @@
 import type { AnyFunction, KeyedDebouncedFunction, KeyedDebounceOptions } from './types';
-import { attachDispose } from './utils';
+import { attachDispose, normalizeDelay } from './utils';
 
 interface KeyEntry<T extends AnyFunction> {
   timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -23,13 +23,22 @@ interface KeyEntry<T extends AnyFunction> {
  * @param func - The function to debounce per key
  * @param wait - The number of milliseconds to delay per key
  * @param options - Configuration including required `getKey`, optional `maxKeys`, `leading`, `trailing`, `maxWait`, `signal`
+ *
+ * @example
+ * ```typescript
+ * // Autosave each document independently.
+ * const save = keyedDebounce((doc: { id: string; body: string }) => api.save(doc), 1000, {
+ *   getKey: (doc) => doc.id,
+ *   maxKeys: 500
+ * });
+ * ```
  */
 export function keyedDebounce<T extends AnyFunction, TKey = string>(
   func: T,
   wait: number,
   options: KeyedDebounceOptions<Parameters<T>, TKey>
 ): KeyedDebouncedFunction<T, TKey> {
-  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  const normalizedWait = normalizeDelay(wait);
   const {
     getKey,
     maxKeys,
@@ -39,9 +48,9 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     signal
   } = options;
 
-  const maxing = maxWait !== undefined;
+  const maxing = maxWait !== undefined && maxWait !== Infinity;
   const effectiveMaxWait = maxing
-    ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
+    ? Math.max(normalizeDelay(maxWait), normalizedWait)
     : 0;
 
   const hasMaxKeys = maxKeys !== undefined && maxKeys !== Infinity;

@@ -6,6 +6,7 @@ import type {
 import {
   type Deferred,
   attachDispose,
+  normalizeDelay,
   createAbortError,
   createAsyncStateStore,
   createDeferred,
@@ -30,13 +31,37 @@ interface InFlightCall<TResult> {
  * Creates a debounced async function that cancels queued timers AND aborts any
  * previously queued or currently in-flight `AbortController` whenever a newer
  * call supersedes it, preventing stale out-of-order responses.
+ *
+ * `fn` receives an `AbortSignal` as its first argument; pass it to `fetch` / your LLM SDK so
+ * superseded requests are really cancelled. Superseded calls' promises reject with an
+ * `AbortError` (or settle like the replacing call with `onAbort: 'ignore'`).
+ *
+ * @param fn - Async function receiving `(signal, ...args)`
+ * @param wait - Milliseconds of inactivity before `fn` starts (clamped to `0..2147483647`)
+ * @param options - `leading`, `trailing`, `maxWait`, `signal`, `onAbort`, `onSuccess`, `onError`, `retry`
+ * @returns A debounced function returning a promise, plus `.cancel()`, `.flush()`, `.pending()`,
+ *   `.isPending()`, `.getState()`, `.subscribe()`, `.dispose()`
+ *
+ * @example
+ * ```typescript
+ * const search = asyncDebounce(
+ *   (signal, q: string) => fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal }).then((r) => r.json()),
+ *   300,
+ *   { retry: { retries: 2, delay: (n) => 250 * 2 ** n } }
+ * );
+ * input.addEventListener('input', (e) => {
+ *   search((e.target as HTMLInputElement).value).then(render).catch((err) => {
+ *     if (err.name !== 'AbortError') throw err; // superseded by a newer keystroke
+ *   });
+ * });
+ * ```
  */
 export function asyncDebounce<TArgs extends unknown[], TResult>(
   fn: (signal: AbortSignal, ...args: TArgs) => Promise<TResult>,
   wait: number,
   options: AsyncDebounceOptions<TArgs, TResult> = {}
 ): AsyncDebouncedFunction<TArgs, TResult> {
-  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  const normalizedWait = normalizeDelay(wait);
   const {
     leading = false,
     trailing = true,
@@ -49,9 +74,9 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
   } = options;
 
   const retryConfig = normalizeRetry(retry);
-  const maxing = maxWait !== undefined;
+  const maxing = maxWait !== undefined && maxWait !== Infinity;
   const effectiveMaxWait = maxing
-    ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, normalizedWait)
+    ? Math.max(normalizeDelay(maxWait), normalizedWait)
     : 0;
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -179,11 +204,15 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
       }
       errorCount += 1;
       syncState({ errorCount, lastError: err });
+      // A throwing `onError` must not escape as an unhandled rejection / uncaught timer
+      // exception; like a throwing `onSuccess`, its error becomes the promise rejection.
+      let rejection: unknown = err;
       try {
         onError?.(err, ...call.args);
-      } finally {
-        entry.deferred.reject(err);
+      } catch (cbErr) {
+        rejection = cbErr;
       }
+      entry.deferred.reject(rejection);
     };
 
     const runAttempt = (attempt: number): void => {
@@ -241,7 +270,7 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
                   typeof retryConfig.delay === 'function'
                     ? retryConfig.delay(nextAttempt)
                     : (retryConfig.delay ?? 0);
-                delayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 0;
+                delayMs = normalizeDelay(rawDelay);
               }
             } catch (hookError) {
               failCall(hookError);

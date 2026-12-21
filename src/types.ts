@@ -25,7 +25,10 @@ export interface DebounceOptions {
   leading?: boolean;
   /** Execute function on the trailing edge of the timeout */
   trailing?: boolean;
-  /** Maximum time the function is allowed to be delayed */
+  /**
+   * Maximum time (ms) the function is allowed to be delayed. `Infinity` (or omitting it)
+   * means no maximum.
+   */
   maxWait?: number;
   /** Optional AbortSignal to cancel pending executions */
   signal?: AbortSignal;
@@ -120,7 +123,10 @@ export interface AsyncDebounceOptions<TArgs extends unknown[] = any[], TResult =
   onAbort?: 'reject' | 'ignore';
   /** Callback invoked when an execution resolves successfully (not called for aborted calls) */
   onSuccess?: (result: TResult, ...args: TArgs) => void;
-  /** Callback invoked when an execution fails with a non-abort error (after retries are exhausted) */
+  /**
+   * Callback invoked when an execution fails with a non-abort error (after retries are exhausted).
+   * If it throws, the thrown error becomes the promise rejection (never an unhandled rejection).
+   */
   onError?: (error: unknown, ...args: TArgs) => void;
   /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
   retry?: number | RetryOptions;
@@ -178,7 +184,10 @@ export interface AsyncThrottleOptions<TArgs extends unknown[] = any[], TResult =
   abortPrevious?: boolean;
   /** Callback invoked when an execution resolves successfully (not called for aborted calls) */
   onSuccess?: (result: TResult, ...args: TArgs) => void;
-  /** Callback invoked when an execution fails with a non-abort error (after retries are exhausted) */
+  /**
+   * Callback invoked when an execution fails with a non-abort error (after retries are exhausted).
+   * If it throws, the thrown error becomes the promise rejection (never an unhandled rejection).
+   */
   onError?: (error: unknown, ...args: TArgs) => void;
   /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
   retry?: number | RetryOptions;
@@ -332,7 +341,10 @@ export interface AsyncBatchDebounceOptions<TItem = any, TResult = any> {
   onAbort?: 'reject' | 'ignore';
   /** Callback invoked when a batch resolves successfully (not called for aborted batches) */
   onSuccess?: (result: TResult, items: TItem[]) => void;
-  /** Callback invoked when a batch fails with a non-abort error */
+  /**
+   * Callback invoked when a batch fails with a non-abort error. If it throws, the thrown
+   * error becomes the batch promise rejection (never an unhandled rejection).
+   */
   onError?: (error: unknown, items: TItem[]) => void;
 }
 
@@ -353,6 +365,41 @@ export interface AsyncBatchDebouncedFunction<TItem, TResult> extends SymbolDispo
   /** Number of items currently queued in the buffer (excludes in-flight batches) */
   size(): number;
   /** Cancel pending work and detach any external AbortSignal listener */
+  dispose(): void;
+}
+
+/**
+ * Options for `rateLimit`
+ */
+export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
+  /** Maximum executions allowed per window (`Infinity` = unlimited; `0` rejects every call) */
+  limit: number;
+  /** Window length in milliseconds */
+  window: number;
+  /**
+   * `'sliding'` (default): any `window`-ms span holds at most `limit` executions.
+   * `'fixed'`: the count resets `window` ms after the first execution of each window.
+   */
+  windowType?: 'sliding' | 'fixed';
+  /** Called with the call's arguments whenever a call is rejected */
+  onReject?: (...args: TArgs) => void;
+  /** Optional AbortSignal; once aborted, every call is rejected */
+  signal?: AbortSignal;
+}
+
+/**
+ * Return type for `rateLimit`
+ */
+export interface RateLimitedFunction<T extends (...args: any[]) => any> extends SymbolDisposable {
+  /** Runs `func` and returns its result, or returns `undefined` (and calls `onReject`) when over the limit */
+  (...args: Parameters<T>): ReturnType<T> | undefined;
+  /** Executions still allowed in the current window (`Infinity` when unlimited) */
+  remaining(): number;
+  /** Milliseconds until the next call would be allowed (`0` = allowed now; `Infinity` when `limit` is `0`) */
+  msUntilNextSlot(): number;
+  /** Forget all recorded executions (the quota is fully available again) */
+  reset(): void;
+  /** Reset and detach any external AbortSignal listener */
   dispose(): void;
 }
 

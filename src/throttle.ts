@@ -1,5 +1,5 @@
 import { AnyFunction, ThrottleOptions, DebouncedThrottledFunction } from './types';
-import { attachDispose } from './utils';
+import { attachDispose, normalizeDelay } from './utils';
 
 /**
  * Creates a throttled function that only invokes func at most once per every wait milliseconds.
@@ -20,7 +20,7 @@ export function throttle<T extends AnyFunction>(
   wait: number,
   options: ThrottleOptions = {}
 ): DebouncedThrottledFunction<T> {
-  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  const normalizedWait = normalizeDelay(wait);
   const {
     leading = true,
     trailing = true,

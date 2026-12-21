@@ -6,6 +6,7 @@ import type {
 import {
   type Deferred,
   attachDispose,
+  normalizeDelay,
   createAbortError,
   createAsyncStateStore,
   createDeferred,
@@ -41,7 +42,7 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
   wait: number,
   options: AsyncThrottleOptions<TArgs, TResult> = {}
 ): AsyncThrottledFunction<TArgs, TResult> {
-  const normalizedWait = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  const normalizedWait = normalizeDelay(wait);
   const {
     leading = true,
     trailing = true,
@@ -196,11 +197,15 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
       }
       errorCount += 1;
       syncState({ errorCount, lastError: err });
+      // A throwing `onError` must not escape as an unhandled rejection / uncaught timer
+      // exception; like a throwing `onSuccess`, its error becomes the promise rejection.
+      let rejection: unknown = err;
       try {
         onError?.(err, ...call.args);
-      } finally {
-        entry.deferred.reject(err);
+      } catch (cbErr) {
+        rejection = cbErr;
       }
+      entry.deferred.reject(rejection);
     };
 
     const runAttempt = (attempt: number): void => {
@@ -258,7 +263,7 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
                   typeof retryConfig.delay === 'function'
                     ? retryConfig.delay(nextAttempt)
                     : (retryConfig.delay ?? 0);
-                delayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 0;
+                delayMs = normalizeDelay(rawDelay);
               }
             } catch (hookError) {
               failCall(hookError);

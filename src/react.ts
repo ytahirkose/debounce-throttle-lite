@@ -31,15 +31,45 @@ export interface UseAsyncDebounceResult<TArgs extends unknown[], TResult>
 }
 
 /**
+ * Options for `useDebouncedValue`.
+ */
+export interface UseDebouncedValueOptions<T> extends DebounceOptions {
+  /**
+   * Decides whether two values are equal; equal values do not (re)start the timer.
+   * Defaults to `Object.is`. Useful for objects/arrays recreated on every render, e.g.
+   * `(a, b) => a.id === b.id`. May be an inline function (it is read from a ref).
+   */
+  equalityFn?: (prev: T, next: T) => boolean;
+}
+
+/**
+ * Options for `useThrottledValue`.
+ */
+export interface UseThrottledValueOptions<T> extends ThrottleOptions {
+  /** Same as `UseDebouncedValueOptions.equalityFn` (default `Object.is`). */
+  equalityFn?: (prev: T, next: T) => boolean;
+}
+
+/**
  * Returns a debounced copy of `value` that updates only after `wait` ms of inactivity.
  * React 18/19 StrictMode and SSR safe; cleans up pending timers on unmount.
+ *
+ * @example
+ * ```tsx
+ * const debouncedQuery = useDebouncedValue(query, 300);
+ * useEffect(() => { search(debouncedQuery); }, [debouncedQuery]);
+ * ```
  */
 export function useDebouncedValue<T>(
   value: T,
   wait: number,
-  options: DebounceOptions = {}
+  options: UseDebouncedValueOptions<T> = {}
 ): T {
-  const { leading, trailing, maxWait, signal } = options;
+  const { leading, trailing, maxWait, signal, equalityFn } = options;
+  const equalityFnRef = useRef(equalityFn);
+  useEffect(() => {
+    equalityFnRef.current = equalityFn;
+  });
   const [debouncedValue, setDebouncedValue] = useState<T>(() => value);
   const debouncerRef = useRef<DebouncedThrottledFunction<(next: T) => void> | null>(null);
   const prevValueRef = useRef<T>(value);
@@ -64,7 +94,8 @@ export function useDebouncedValue<T>(
   }, [wait, leading, trailing, maxWait, signal]);
 
   useEffect(() => {
-    if (Object.is(prevValueRef.current, value) && Object.is(committedValueRef.current, value)) {
+    const isEqual = equalityFnRef.current ?? Object.is;
+    if (isEqual(prevValueRef.current, value) && isEqual(committedValueRef.current, value)) {
       return;
     }
     prevValueRef.current = value;
@@ -77,13 +108,23 @@ export function useDebouncedValue<T>(
 /**
  * Returns a throttled copy of `value` that updates at most once per `wait` ms.
  * React 18/19 StrictMode and SSR safe; cleans up pending timers on unmount.
+ *
+ * @example
+ * ```tsx
+ * // Re-render a streaming LLM answer at most ~10x per second.
+ * const visibleText = useThrottledValue(streamedText, 100);
+ * ```
  */
 export function useThrottledValue<T>(
   value: T,
   wait: number,
-  options: ThrottleOptions = {}
+  options: UseThrottledValueOptions<T> = {}
 ): T {
-  const { leading, trailing, signal } = options;
+  const { leading, trailing, signal, equalityFn } = options;
+  const equalityFnRef = useRef(equalityFn);
+  useEffect(() => {
+    equalityFnRef.current = equalityFn;
+  });
   const [throttledValue, setThrottledValue] = useState<T>(() => value);
   const throttlerRef = useRef<DebouncedThrottledFunction<(next: T) => void> | null>(null);
   const prevValueRef = useRef<T>(value);
@@ -108,7 +149,8 @@ export function useThrottledValue<T>(
   }, [wait, leading, trailing, signal]);
 
   useEffect(() => {
-    if (Object.is(prevValueRef.current, value) && Object.is(committedValueRef.current, value)) {
+    const isEqual = equalityFnRef.current ?? Object.is;
+    if (isEqual(prevValueRef.current, value) && isEqual(committedValueRef.current, value)) {
       return;
     }
     prevValueRef.current = value;
@@ -119,15 +161,15 @@ export function useThrottledValue<T>(
 }
 
 /**
- * Returns a stable debounced callback that always calls the latest `callback`
- * without resetting timers on re-render. StrictMode & SSR safe; disposes on unmount.
+ * Shared implementation of `useDebouncedCallback` / `useThrottledCallback`: a stable wrapper
+ * (same identity across renders) delegating to a limiter that is recreated only when timing
+ * options change, always invoking the latest `callback`.
  */
-export function useDebouncedCallback<T extends AnyFunction>(
+function useLimitedCallback<T extends AnyFunction>(
   callback: T,
-  wait: number,
-  options: DebounceOptions = {}
+  create: (invoke: T) => DebouncedThrottledFunction<T>,
+  deps: readonly unknown[]
 ): DebouncedThrottledFunction<T> {
-  const { leading, trailing, maxWait, signal } = options;
   const callbackRef = useRef<T>(callback);
   const delegateRef = useRef<DebouncedThrottledFunction<T> | null>(null);
   const wrapperRef = useRef<DebouncedThrottledFunction<T> | null>(null);
@@ -137,21 +179,17 @@ export function useDebouncedCallback<T extends AnyFunction>(
   });
 
   useEffect(() => {
-    const debouncer = debounce(
-      function (this: unknown, ...args: Parameters<T>): ReturnType<T> {
-        return callbackRef.current.apply(this, args);
-      } as T,
-      wait,
-      { leading, trailing, maxWait, signal }
-    );
-    delegateRef.current = debouncer;
+    const limiter = create(function (this: unknown, ...args: Parameters<T>): ReturnType<T> {
+      return callbackRef.current.apply(this, args);
+    } as T);
+    delegateRef.current = limiter;
     return () => {
-      debouncer.dispose();
-      if (delegateRef.current === debouncer) {
+      limiter.dispose();
+      if (delegateRef.current === limiter) {
         delegateRef.current = null;
       }
     };
-  }, [wait, leading, trailing, maxWait, signal]);
+  }, deps);
 
   if (!wrapperRef.current) {
     const cancel = (): void => {
@@ -177,6 +215,59 @@ export function useDebouncedCallback<T extends AnyFunction>(
   }
 
   return wrapperRef.current;
+}
+
+/**
+ * Returns a stable debounced callback that always calls the latest `callback`
+ * without resetting timers on re-render. StrictMode & SSR safe; disposes on unmount.
+ *
+ * Calls made before the component has mounted (e.g. during render or on the server) are
+ * ignored and return `undefined`.
+ *
+ * @example
+ * ```tsx
+ * const save = useDebouncedCallback((text: string) => api.saveDraft(text), 500, { maxWait: 2000 });
+ * <textarea onChange={(e) => save(e.target.value)} onBlur={() => save.flush()} />
+ * ```
+ */
+export function useDebouncedCallback<T extends AnyFunction>(
+  callback: T,
+  wait: number,
+  options: DebounceOptions = {}
+): DebouncedThrottledFunction<T> {
+  const { leading, trailing, maxWait, signal } = options;
+  return useLimitedCallback(
+    callback,
+    (invoke) => debounce(invoke, wait, { leading, trailing, maxWait, signal }),
+    [wait, leading, trailing, maxWait, signal]
+  );
+}
+
+/**
+ * Returns a stable throttled callback (at most one call per `wait` ms) that always calls the
+ * latest `callback` without resetting timers on re-render. StrictMode & SSR safe; disposes on
+ * unmount. Same `.cancel()`, `.flush()`, `.isPending()`, `.dispose()` API as `useDebouncedCallback`.
+ *
+ * @example
+ * ```tsx
+ * const onScroll = useThrottledCallback(() => setY(window.scrollY), 100);
+ * useEffect(() => {
+ *   window.addEventListener('scroll', onScroll, { passive: true });
+ *   return () => window.removeEventListener('scroll', onScroll);
+ * }, [onScroll]);
+ * ```
+ */
+export function useThrottledCallback<T extends AnyFunction>(
+  callback: T,
+  wait: number,
+  options: ThrottleOptions = {}
+): DebouncedThrottledFunction<T> {
+  const { leading, trailing, signal } = options;
+  return useLimitedCallback(
+    callback,
+    (invoke) => throttle(invoke, wait, { leading, trailing, signal }),
+    [wait, leading, trailing, signal]
+  );
 }
 
 /**

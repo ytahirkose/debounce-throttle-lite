@@ -7,6 +7,13 @@ import { attachDispose } from './utils';
  *
  * @param func - The function to throttle per animation frame
  * @param options - Optional configuration (`signal`)
+ * @returns The throttled function, plus `.cancel()`, `.flush()`, `.pending`, `.isPending()`, `.dispose()`
+ *
+ * @example
+ * ```typescript
+ * const onPointerMove = rafThrottle((e: PointerEvent) => moveCursor(e.clientX, e.clientY));
+ * window.addEventListener('pointermove', onPointerMove);
+ * ```
  */
 export function rafThrottle<T extends AnyFunction>(
   func: T,

@@ -174,3 +174,20 @@ export function createAsyncStateStore(): AsyncStateStore {
     }
   };
 }
+
+/**
+ * Largest delay `setTimeout` honours (2^31 - 1 ms, ~24.8 days). Larger values overflow
+ * and fire after ~1 ms in browsers and Node.js, so every delay is clamped to it.
+ */
+export const MAX_DELAY = 2147483647;
+
+/**
+ * Normalizes a millisecond delay: `NaN`, negative, and non-number values become `0`;
+ * values above `MAX_DELAY` (including `Infinity`) are clamped to `MAX_DELAY`.
+ */
+export function normalizeDelay(ms: number | undefined): number {
+  if (typeof ms !== 'number' || Number.isNaN(ms) || ms <= 0) {
+    return 0;
+  }
+  return Math.min(ms, MAX_DELAY);
+}

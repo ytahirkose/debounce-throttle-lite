@@ -103,6 +103,7 @@ import {
   useAsyncDebounce,
   useDebouncedCallback,
   useDebouncedValue,
+  useThrottledCallback,
   useThrottledValue
 } from '../react';
 
@@ -435,5 +436,76 @@ describe('debounce-throttle-lite/react hooks', () => {
     await expect(p2).rejects.toMatchObject({ name: 'AbortError' });
     expect(abortedSignals).toHaveLength(1);
     expect(abortedSignals[0].aborted).toBe(true);
+  });
+
+  it('useThrottledCallback throttles with a stable identity, latest closure, and unmount cleanup', () => {
+    const ssr = renderHook(() => useThrottledCallback((x: number) => x, 50), { ssr: true });
+    expect(ssr.current(1)).toBeUndefined();
+    expect(ssr.current.isPending()).toBe(false);
+    ssr.unmount();
+
+    const calls: string[] = [];
+    let prefix = 'v1';
+    const hook = renderHook(
+      () => useThrottledCallback((msg: string) => calls.push(`${prefix}:${msg}`), 100),
+      { strictMode: true }
+    );
+    const ref1 = hook.current;
+
+    ref1('a'); // leading edge
+    ref1('b');
+    ref1('c'); // trailing candidate
+    expect(calls).toEqual(['v1:a']);
+    expect(ref1.isPending()).toBe(true);
+
+    prefix = 'v2';
+    hook.rerender();
+    expect(hook.current).toBe(ref1);
+
+    jest.advanceTimersByTime(100);
+    expect(calls).toEqual(['v1:a', 'v2:c']);
+
+    // Still inside the window opened by the trailing call: queued, then dropped on unmount.
+    ref1('d');
+    expect(ref1.isPending()).toBe(true);
+    hook.unmount();
+    jest.advanceTimersByTime(500);
+    expect(calls).toEqual(['v1:a', 'v2:c']);
+  });
+
+  it('useDebouncedValue / useThrottledValue honour equalityFn', () => {
+    let obj = { id: 1, label: 'a' };
+    const byId = (a: { id: number }, b: { id: number }) => a.id === b.id;
+    const hook = renderHook(() => useDebouncedValue(obj, 100, { equalityFn: byId }));
+    const initial = hook.current;
+
+    // A new object with the same id does not restart the timer or change the value.
+    obj = { id: 1, label: 'b' };
+    hook.rerender();
+    jest.advanceTimersByTime(200);
+    hook.rerender();
+    expect(hook.current).toBe(initial);
+
+    obj = { id: 2, label: 'c' };
+    hook.rerender();
+    jest.advanceTimersByTime(100);
+    hook.rerender();
+    expect(hook.current).toEqual({ id: 2, label: 'c' });
+    hook.unmount();
+
+    let tObj = { id: 1 };
+    const tHook = renderHook(() =>
+      useThrottledValue(tObj, 100, { equalityFn: (a, b) => a.id === b.id })
+    );
+    const tInitial = tHook.current;
+    tObj = { id: 1 };
+    tHook.rerender();
+    tHook.rerender();
+    expect(tHook.current).toBe(tInitial);
+    tObj = { id: 5 };
+    tHook.rerender();
+    tHook.rerender();
+    expect(tHook.current).toEqual({ id: 5 });
+    tHook.unmount();
   });
 });

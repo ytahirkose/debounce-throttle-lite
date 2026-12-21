@@ -1,6 +1,6 @@
 // Smoke test for the built package (run after `npm run build`):
 //  - ESM, CommonJS and UMD core bundles load and work (incl. batchDebounce/asyncBatchDebounce)
-//  - Optional React subpath starts with `"use client";` at byte 0 and exports all 4 hooks
+//  - Optional React subpath starts with `"use client";` at byte 0 and exports all 5 hooks
 //  - Published declarations contain zero Node-only leaks (`Buffer`, `BufferEncoding`, `NodeJS.`)
 //  - Published declarations type-check for ESM + CJS consumers using
 //    `moduleResolution: node16`, both WITHOUT (`lib: es2020, dom`, `skipLibCheck: false`)
@@ -23,12 +23,14 @@ const names = [
   'rafThrottle',
   'keyedDebounce',
   'batchDebounce',
-  'asyncBatchDebounce'
+  'asyncBatchDebounce',
+  'rateLimit'
 ];
 const reactNames = [
   'useDebouncedValue',
   'useThrottledValue',
   'useDebouncedCallback',
+  'useThrottledCallback',
   'useAsyncDebounce'
 ];
 
@@ -63,6 +65,12 @@ function check(label, mod) {
   assert.equal(typeof ad.subscribe, 'function', `${label}: asyncDebounce.subscribe`);
   assert.equal(ad.getState(), ad.getState(), `${label}: referentially stable getState snapshot`);
   ad.dispose();
+
+  const rl = mod.rateLimit((x) => x * 2, { limit: 1, window: 60_000 });
+  assert.equal(rl(2), 4, `${label}: rateLimit allows the first call`);
+  assert.equal(rl(3), undefined, `${label}: rateLimit rejects over the limit`);
+  assert.equal(rl.remaining(), 0, `${label}: rateLimit.remaining`);
+  rl.dispose();
 }
 
 const esm = await import(new URL('dist/index.js', root));
@@ -70,6 +78,7 @@ check('esm', esm);
 assert.equal(typeof esm.default.debounce, 'function', 'esm default export');
 assert.equal(typeof esm.default.batchDebounce, 'function', 'esm default batchDebounce');
 assert.equal(typeof esm.default.asyncBatchDebounce, 'function', 'esm default asyncBatchDebounce');
+assert.equal(typeof esm.default.rateLimit, 'function', 'esm default rateLimit');
 
 check('cjs', require('../dist/index.cjs'));
 
