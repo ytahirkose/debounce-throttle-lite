@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-21
+
+### Fixes
+- **Throwing `onError` no longer causes unhandled rejections** (`asyncDebounce`, `asyncThrottle`, `asyncBatchDebounce`). Previously the callback's error escaped from an internal promise chain (or a retry timer), which terminates Node.js by default. The thrown error now becomes the call's rejection, matching how a throwing `onSuccess` already behaved.
+- **`maxWait: Infinity` now means "no maximum"** (`debounce`, `keyedDebounce`, `asyncDebounce`, `batchDebounce`, `asyncBatchDebounce`), matching lodash. It was previously normalized to `0` and then raised to `wait`, so continuous calls were forced through every `wait` ms.
+- **Delays above `2147483647` ms are clamped** (`wait`, `maxWait`, retry `delay`, including `Infinity`). `setTimeout` overflows larger values and fires after ~1 ms, so e.g. a 30-day debounce previously fired almost immediately.
+- **Tooling:** the `lint` script's unquoted glob was expanded by `sh` to `src/__tests__/*.ts` only, so library sources were never linted. It now lints `"src/**/*.ts"` and `scripts/`.
+
+### Features
+- **`rateLimit(fn, { limit, window, windowType?, onReject?, signal? })`:** hard quota (sliding window by default, or fixed) that rejects calls over the limit instead of delaying them. No timers. `.remaining()`, `.msUntilNextSlot()`, `.reset()`, `.dispose()`, `[Symbol.dispose]`. Aimed at client-side guards for LLM/tool calls and paid APIs.
+- **`useThrottledCallback(callback, wait, options?)`** in `debounce-throttle-lite/react` (stable identity, latest-closure, StrictMode/SSR safe, disposed on unmount).
+- **`equalityFn` option** for `useDebouncedValue` / `useThrottledValue` (default `Object.is`), exported as `UseDebouncedValueOptions` / `UseThrottledValueOptions`.
+- TSDoc `@param` / `@returns` / `@example` added to `asyncDebounce`, `batchDebounce`, `asyncBatchDebounce`, `rafThrottle`, `keyedDebounce`, and the React hooks.
+
+### Docs & demo
+- README, `docs/GUIDE.md`, `llms.txt`, `AGENTS.md`, and `skills/debounce-throttle-lite/SKILL.md` document `rateLimit`, `useThrottledCallback`, `equalityFn`, delay clamping, and throwing-callback semantics. The README comparison table now lists `@tanstack/pacer`'s runtime dependencies and built-in retry correctly.
+- Demo: new `rateLimit` "LLM tool-call quota" lab; version strings updated to 1.7.0.
+- CI: Node 18/20/22/24 matrix and `npm ci`.
+
+### Verification
+- Full UMD bundle: 19256 bytes raw / 5625 bytes `gzip -9` (was 18449 / 5234).
+
 ## [1.6.1] - 2026-12-21
 
 ### Fixes

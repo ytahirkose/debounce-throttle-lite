@@ -1,6 +1,6 @@
 # debounce-throttle-lite
 
-> Zero-dependency TypeScript debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, asyncBatchDebounce, keyedDebounce, rafThrottle, and optional React 18/19 hooks (`debounce-throttle-lite/react`). Full UMD bundle is ~5.1 KB min+gzip (5234 bytes); ESM is tree-shakeable.
+> Zero-dependency TypeScript debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, asyncBatchDebounce, keyedDebounce, rafThrottle, rateLimit, and optional React 18/19 hooks (`debounce-throttle-lite/react`). Full UMD bundle is ~5.5 KB min+gzip (5625 bytes); ESM is tree-shakeable.
 
 ## Install
 
@@ -46,6 +46,12 @@ npm install debounce-throttle-lite
   - `cancel(key?)`, `flush(key?)`, `pending(key?)`, `isPending(key?)` use `arguments.length` so explicit `undefined` targets the `undefined` key.
 - `rafThrottle(fn, options?)` -> `RafThrottledFunction<T>`
   - Throttles to `requestAnimationFrame` (`setTimeout(..., 16)` fallback in SSR/Node).
+- `rateLimit(fn, options)` -> `RateLimitedFunction<T>`
+  - Options: `{ limit: number; window: number; windowType?: 'sliding' | 'fixed' (default 'sliding'); onReject?: (...args) => void; signal?: AbortSignal }`
+  - Runs `fn` at most `limit` times per `window` ms; extra calls are rejected (return `undefined`, call `onReject`) — never queued or delayed. No timers.
+  - Members: `.remaining()`, `.msUntilNextSlot()`, `.reset()`, `.dispose()`, `[Symbol.dispose]`.
+- Choosing: `debounce` = run once after calls stop; `throttle` = run at most once per interval, keeping the latest call; `rateLimit` = hard quota, drop extras; `batchDebounce` = keep every item, process in groups.
+- All delays are clamped to `0..2147483647` ms; `NaN`/negative = `0`; `maxWait: Infinity` = no maximum.
 
 ## Retry & Observable State (`asyncDebounce`, `asyncThrottle`)
 
@@ -68,7 +74,7 @@ type AsyncExecutionState = {
 
 - `retry` is strictly `AbortSignal`-aware: never retries after supersede, `.cancel()`, external `signal` abort, or `.dispose()`, and clears pending retry timers immediately.
 - `getState()` returns a frozen, referentially stable snapshot (`Object.is(a, b)` is `true` until a field changes), safe for `useSyncExternalStore(fn.subscribe, fn.getState, fn.getState)`.
-- `onSuccess(result, ...args)` and `onError(error, ...args)` are skipped for aborted/cancelled calls.
+- `onSuccess(result, ...args)` and `onError(error, ...args)` are skipped for aborted/cancelled calls. If either callback throws, the thrown error becomes the promise rejection (never an unhandled rejection).
 
 ## `onAbort` Semantics
 
@@ -82,6 +88,8 @@ type AsyncExecutionState = {
 - `useDebouncedValue<T>(value, wait, options?) => T`
 - `useThrottledValue<T>(value, wait, options?) => T`
 - `useDebouncedCallback<T>(callback, wait, options?) => DebouncedThrottledFunction<T>`
+- `useThrottledCallback<T>(callback, wait, options?) => DebouncedThrottledFunction<T>`
+- `useDebouncedValue` / `useThrottledValue` options also accept `equalityFn?: (prev, next) => boolean` (default `Object.is`).
 - `useAsyncDebounce(fn, wait, options?) => UseAsyncDebounceResult<TArgs, TResult>` (callable `AsyncDebouncedFunction` + reactive `.state` driven by `useSyncExternalStore`)
 
 All hooks are React 18/19 StrictMode and SSR safe, keep inline callbacks from resetting timers or aborting in-flight work, and dispose/abort on unmount.
@@ -142,8 +150,23 @@ function Search() {
 }
 ```
 
+### Client-side quota for agent tool calls
+
+```ts
+import { rateLimit } from 'debounce-throttle-lite';
+
+const runTool = rateLimit((name: string, input: unknown) => tools[name](input), {
+  limit: 10,
+  window: 60_000,
+  onReject: (name) => {
+    throw new Error(`Tool ${name} rate limited; retry in ${runTool.msUntilNextSlot()} ms`);
+  }
+});
+```
+
 ## Important Gotchas
 
+- `rateLimit` has no pending state (it never schedules anything), so it has no `pending`/`isPending`/`flush`/`cancel`; use `.remaining()` / `.reset()`.
 - `pending` is a boolean **property** on `debounce`, `throttle`, and `rafThrottle`, but a **method** on `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, and `keyedDebounce`. Prefer `.isPending()`, which is a method on every utility.
 - Call `.dispose()` (or use `using fn = ...` with `Symbol.dispose`) when tearing down instances wired to a long-lived `AbortSignal` so the abort listener is detached.
 

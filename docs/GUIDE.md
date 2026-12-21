@@ -286,6 +286,47 @@ have not started are always superseded by newer calls.
 - Passing an already-aborted `AbortSignal` ignores all invocations.
 - Calling `controller.abort()` cancels any pending timer immediately and ignores future calls.
 
+### Delay limits and `maxWait: Infinity`
+
+Every delay (`wait`, `maxWait`, retry `delay`) is clamped to `0..2147483647` ms. Browsers and
+Node.js overflow larger `setTimeout` delays to ~1 ms, so before 1.7.0 a 30-day `wait` fired almost
+immediately. `NaN` and negative values mean `0`. `maxWait: Infinity` means "no maximum" (lodash
+semantics); before 1.7.0 it behaved like `maxWait: wait`.
+
+### `rateLimit`: hard quotas (LLM / tool calls, paid APIs)
+
+`throttle` keeps the latest call and runs it later; `rateLimit` **drops** calls over the quota.
+It creates no timers, so there is nothing pending to flush or cancel.
+
+```ts
+import { rateLimit } from 'debounce-throttle-lite';
+
+const ask = rateLimit((prompt: string) => llm.complete(prompt), {
+  limit: 3,             // at most 3 executions
+  window: 60_000,       // per minute
+  windowType: 'sliding', // default; 'fixed' resets one window after the first execution
+  onReject: () => toast(`Slow down: next slot in ${Math.ceil(ask.msUntilNextSlot() / 1000)} s`)
+});
+
+const answer = ask('Summarize this page'); // the promise from llm.complete, or undefined if rejected
+ask.remaining();   // executions left now
+ask.reset();       // e.g. after the user upgrades their plan
+```
+
+### React hooks (`debounce-throttle-lite/react`)
+
+| Hook | Use it for |
+|---|---|
+| `useDebouncedValue(value, wait, { equalityFn? })` | Derived state that should settle (search query, filters) |
+| `useThrottledValue(value, wait, { equalityFn? })` | Rendering fast-changing values (streamed LLM text, sliders) at a capped rate |
+| `useDebouncedCallback(cb, wait, opts?)` | Autosave, resize end, validation |
+| `useThrottledCallback(cb, wait, opts?)` | Scroll / pointer / window resize handlers |
+| `useAsyncDebounce(fn, wait, opts?)` | Race-safe fetch with reactive `.state` |
+
+Callback hooks return a stable function (safe in dependency arrays) that always calls the latest
+callback. `equalityFn` (default `Object.is`) stops objects recreated on every render from restarting
+the timer.
+
 ---
 
 ## Bundle Formats & Runtime Support
@@ -294,7 +335,7 @@ have not started are always superseded by newer calls.
 - **CommonJS:** `dist/index.cjs`
 - **Browser UMD (minified):** `dist/index.umd.min.js` (`window.DebounceThrottle`), also exported as
   `debounce-throttle-lite/umd` and served by unpkg / jsDelivr (`unpkg`/`jsdelivr` fields).
-  Full bundle ≈ 3.3 KB min+gzip; ESM consumers tree-shake to what they import.
+  Full bundle ≈ 5.5 KB min+gzip (5625 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
 - **TypeScript Declarations:** `dist/index.d.ts` (ESM) and `dist/index.d.cts` (CommonJS), with
   explicit file extensions so `moduleResolution: node16/nodenext` works; zero `@types/node`
   dependency. `[Symbol.dispose]` is typed only when your `lib` includes `esnext.disposable`, so the

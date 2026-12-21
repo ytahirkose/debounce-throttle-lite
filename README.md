@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/LICENSE)
 
-Zero-dependency TypeScript `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, `keyedDebounce`, and `rafThrottle` utilities (~5.1 KB min+gzip for the full UMD bundle; tree-shakeable ESM), plus optional zero-dep React 18/19 hooks (`debounce-throttle-lite/react`). Features race-condition `AbortController` cancellation, `AbortSignal`-aware retries, `useSyncExternalStore`-compatible observable state, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `llms.txt`.
+Zero-dependency TypeScript `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, `keyedDebounce`, `rafThrottle`, and `rateLimit` utilities (~5.5 KB min+gzip for the full UMD bundle; tree-shakeable ESM), plus optional zero-dep React 18/19 hooks (`debounce-throttle-lite/react`). Features race-condition `AbortController` cancellation, `AbortSignal`-aware retries, `useSyncExternalStore`-compatible observable state, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `llms.txt`.
 
 **[Live Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)** · **[Full Guide →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md)** · **[llms.txt →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/llms.txt)** · **[Changelog →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/CHANGELOG.md)**
 
@@ -88,6 +88,23 @@ sendTokens('Hello');
 sendTokens(' world');
 ```
 
+## Rate-Limiting LLM / Tool Calls
+
+`throttle` delays and coalesces calls; `rateLimit` **rejects** calls beyond a quota (no timers, no queue), which is what you want for client-side guards on paid APIs or agent tool calls.
+
+```ts
+import { rateLimit } from 'debounce-throttle-lite';
+
+const callTool = rateLimit(runTool, {
+  limit: 5,          // at most 5 executions...
+  window: 10_000,    // ...per sliding 10 s window ('fixed' also available)
+  onReject: (name) => console.warn(`${name} rate limited; retry in ${callTool.msUntilNextSlot()} ms`)
+});
+
+callTool('search'); // returns runTool's result, or undefined when rejected
+callTool.remaining(); // executions left in the current window
+```
+
 ## Optional React 18/19 Hooks (`debounce-throttle-lite/react`)
 
 `"use client";` is prepended at byte 0 of both ESM and CJS outputs. The core entrypoint remains 100% framework-agnostic and Server-Component safe; `react >= 18` is an optional peer dependency.
@@ -95,6 +112,7 @@ sendTokens(' world');
 ```tsx
 import { useState } from 'react';
 import { useAsyncDebounce, useDebouncedValue } from 'debounce-throttle-lite/react';
+// Also: useDebouncedCallback, useThrottledCallback, useThrottledValue
 
 export function SearchBox() {
   const [query, setQuery] = useState('');
@@ -124,20 +142,24 @@ export function SearchBox() {
 }
 ```
 
+`useDebouncedValue` / `useThrottledValue` accept `equalityFn` (default `Object.is`) for objects recreated on every render: `useDebouncedValue(filters, 300, { equalityFn: (a, b) => a.key === b.key })`.
+
 ## Comparison
 
 | Feature | `debounce-throttle-lite` | `@tanstack/pacer` | `es-toolkit` |
 |---|---|---|---|
-| Runtime dependencies | Zero | Zero (core) | Zero |
-| Core bundle focus | Tiny dedicated package (~5.1 KB min+gzip UMD all-in) | Full rate-limiting/queueing suite | Broad general utility library |
+| Runtime dependencies | Zero | 2 (`@tanstack/store`, devtools client) | Zero |
+| Core bundle focus | Tiny dedicated package (~5.5 KB min+gzip UMD all-in) | Full rate-limiting/queueing suite | Broad general utility library |
 | Sync `debounce` / `throttle` + `AbortSignal` | Built-in | Built-in | Built-in |
 | Race-safe `asyncDebounce` / `asyncThrottle` (per-call `AbortController`) | Built-in | Built-in | — |
-| `AbortSignal`-aware retry + backoff | Built-in | — (separate ecosystem) | `retry` utility (separate) |
+| `AbortSignal`-aware retry + backoff | Built-in | Built-in | `retry` utility (separate) |
+| Rate limiting (fixed / sliding window) | `rateLimit` | Built-in (+ async, queueing) | — |
 | `useSyncExternalStore` state (`.getState()` / `.subscribe()`) | Built-in | Built-in (Store) | — |
 | `batchDebounce` / `asyncBatchDebounce` | Built-in | Batcher classes | — |
 | `keyedDebounce` (auto-GC `Map` + LRU flush) | Built-in | — | — |
 | `rafThrottle` (with SSR fallback) | Built-in | — | — |
-| React 18/19 hooks | Optional `./react` subpath | Separate `@tanstack/react-pacer` | — |
+| React 18/19 hooks | Optional `./react` subpath | Separate `@tanstack/react-pacer` (+ many frameworks) | — |
+| Queueing, priority, persistence | — | Built-in | — |
 | Explicit Resource Management (`[Symbol.dispose]`) | Built-in (lib-safe conditional type) | — | — |
 | AI agent files (`llms.txt`, `AGENTS.md`, `SKILL.md`) | Built-in | — | — |
 
@@ -153,10 +175,13 @@ export function SearchBox() {
 | `asyncBatchDebounce(fn, wait, opts?)` | `fn(signal, items: T[]) => Promise<R>` | Async burst batcher (`maxSize`, `maxWait`, `signal`, `onAbort`, `onSuccess`, `onError`, `.size()`) |
 | `keyedDebounce(fn, wait, opts)` | `opts: { getKey, maxKeys?, ...DebounceOptions }` | Per-key debounce with auto-GC `Map` & LRU eviction flush |
 | `rafThrottle(fn, opts?)` | `opts?: { signal? }` | Coalesces calls once per `requestAnimationFrame` (`setTimeout(..., 16)` SSR fallback) |
-| `debounce-throttle-lite/react` | `useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useAsyncDebounce` | Optional React 18/19 StrictMode & SSR-safe hooks (`"use client";`) |
+| `rateLimit(fn, opts)` | `opts: { limit, window, windowType?, onReject?, signal? }` | Runs at most `limit` times per `window` ms and rejects the rest; `.remaining()`, `.msUntilNextSlot()`, `.reset()` |
+| `debounce-throttle-lite/react` | `useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce` | Optional React 18/19 StrictMode & SSR-safe hooks (`"use client";`) |
 | `.pending` / `.pending(key?)` | `boolean` / `() => boolean` | Property on `debounce`/`throttle`/`rafThrottle`; method on async, batch & keyed variants |
 | `.isPending()` / `.isPending(key?)` | `() => boolean` | Method form available on every utility |
 | `.flush()` / `.cancel()` / `.dispose()` | Control & cleanup methods | Flush, cancel, or dispose timers + detach `AbortSignal` listeners (`[Symbol.dispose]`) |
+
+Delays are clamped to `0..2147483647` ms (the `setTimeout` limit; larger values would otherwise fire after ~1 ms), and `maxWait: Infinity` means "no maximum".
 
 ## CDN / UMD
 
