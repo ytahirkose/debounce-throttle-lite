@@ -358,6 +358,69 @@ describe.each([false, true])('queued calls while the effect is detached (StrictM
     }
   });
 
+  it('A: a replayed call whose onError throws behaves like the core (rejects with it, unhandled)', async () => {
+    const outcomes: string[] = [];
+    const catchSpies: jest.SpyInstance[] = [];
+    let run: any;
+    let onErrorThrows = true;
+    function Parent({ wait }: { wait: number }) {
+      run = useAsyncDebounce(
+        async (_signal: AbortSignal, q: string) => {
+          throw new Error(`fail:${q}`);
+        },
+        wait,
+        {
+          onError: (e: Error) => {
+            if (onErrorThrows) throw new Error(`onError:${e.message}`);
+          }
+        }
+      );
+      return h(Caller, { run, wait });
+    }
+    function Caller({ run: r, wait }: { run: any; wait: number }) {
+      React.useEffect(() => {
+        if (wait === 10) return;
+        const p = r(`w${wait}`);
+        if (wait === 20) p.catch((e: Error) => outcomes.push(e.message)); // awaited
+        else {
+          // Unawaited by the app: was it marked handled (the library's noop `.catch`)? The test's
+          // own `.then(undefined, ...)` only keeps Jest from failing on the unhandled rejection.
+          catchSpies.push(jest.spyOn(p, 'catch'));
+          p.then(undefined, () => undefined);
+        }
+      }, [r, wait]);
+      return null;
+    }
+    const view = render(wrap(h(Parent, { wait: 10 }), strict));
+    // Awaited replayed call: receives the error thrown by onError.
+    view.rerender(wrap(h(Parent, { wait: 20 }), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+    await macrotask();
+    expect(outcomes).toEqual(['onError:fail:w20']);
+    // Unawaited replayed call: onError throws -> NOT marked handled (unhandled), like the core.
+    view.rerender(wrap(h(Parent, { wait: 30 }), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+    await macrotask();
+    expect(catchSpies.length).toBeGreaterThan(0);
+    expect(catchSpies.every((spy) => spy.mock.calls.length === 0)).toBe(true);
+    // onError returning normally -> marked handled.
+    onErrorThrows = false;
+    catchSpies.length = 0;
+    view.rerender(wrap(h(Parent, { wait: 40 }), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+    await macrotask();
+    expect(catchSpies.length).toBeGreaterThan(0);
+    expect(catchSpies.every((spy) => spy.mock.calls.length === 1)).toBe(true);
+    expect(unhandled).toEqual([]);
+    view.unmount();
+  });
+
   it('C: cancel / flush / isPending / dispose see queued calls', async () => {
     const ran: string[] = [];
     const seen: Record<string, unknown> = {};

@@ -9,6 +9,7 @@ import {
   attachDispose,
   normalizeDelay,
   createDeferred,
+  markRejectionHandled,
   settleAbortedDeferred,
   toAbortError
 } from './utils';
@@ -319,7 +320,7 @@ export function asyncBatchDebounce<TItem, TResult>(
           }
         }
         if (handled) {
-          entry.deferred.promise.catch(() => {});
+          markRejectionHandled(entry.deferred.promise, rejection);
         }
         entry.deferred.reject(rejection);
       }

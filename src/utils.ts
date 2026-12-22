@@ -26,6 +26,32 @@ export function toAbortError(reason: unknown, fallbackMessage: string): Error {
   return createAbortError(fallbackMessage);
 }
 
+/** Rejection reasons the core marked as handled (aborts, errors `onError` handled). */
+const handledReasons = new WeakSet<object>();
+
+/**
+ * Pre-attaches a noop catch so an unawaited rejection with `reason` is not reported as unhandled
+ * (awaiting callers still receive it), and remembers `reason` so wrappers that forward the
+ * rejection to another promise (the React hooks' replayed calls) can do the same.
+ */
+export function markRejectionHandled(promise: Promise<unknown>, reason: unknown): void {
+  promise.catch(() => {});
+  if ((typeof reason === 'object' && reason !== null) || typeof reason === 'function') {
+    handledReasons.add(reason as object);
+  }
+}
+
+/**
+ * Whether the core marked a rejection with `reason` as handled. Primitive reasons cannot be
+ * tracked; `fallback` decides for them.
+ */
+export function isRejectionHandled(reason: unknown, fallback: boolean): boolean {
+  if ((typeof reason === 'object' && reason !== null) || typeof reason === 'function') {
+    return handledReasons.has(reason as object);
+  }
+  return fallback;
+}
+
 export function createDeferred<T>(): Deferred<T> {
   let resolveFn!: (value: T | PromiseLike<T>) => void;
   let rejectFn!: (error: unknown) => void;
@@ -73,7 +99,7 @@ export function settleAbortedDeferred<T>(
   if (deferred.settled) return;
   // Pre-attach a noop catch branch so unawaited intermediate calls do not
   // trigger UnhandledPromiseRejection crashes, while awaited callers still reject.
-  deferred.promise.catch(() => {});
+  markRejectionHandled(deferred.promise, error);
   if (onAbort === 'ignore') {
     deferred.resolve(replacement as T | PromiseLike<T>);
     return;

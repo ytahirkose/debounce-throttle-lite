@@ -11,6 +11,7 @@ import {
   createAsyncStateStore,
   createDeferred,
   normalizeRetry,
+  markRejectionHandled,
   settleAbortedDeferred,
   toAbortError
 } from './utils';
@@ -212,7 +213,7 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
         }
       }
       if (handled) {
-        entry.deferred.promise.catch(() => {});
+        markRejectionHandled(entry.deferred.promise, rejection);
       }
       entry.deferred.reject(rejection);
     };

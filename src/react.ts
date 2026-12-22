@@ -24,6 +24,8 @@ import {
   attachDispose,
   createAbortError,
   createDeferred,
+  isRejectionHandled,
+  markRejectionHandled,
   settleAbortedDeferred,
   toAbortError
 } from './utils';
@@ -692,13 +694,11 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
       const queued = limiter.enqueue({
         run: (next) => {
           next.apply(this, args).then(deferred.resolve, (error: unknown) => {
-            // Mirror the core: aborts (superseded, cancelled, disposed) and errors reported to
-            // `onError` count as handled for callers that do not await.
-            if (
-              onErrorRef.current ||
-              (error instanceof Error && error.name === 'AbortError')
-            ) {
-              deferred.promise.catch(() => undefined);
+            // Mirror the core exactly: handled only if the core marked this rejection handled
+            // (aborts; errors `onError` returned normally for). An error thrown BY `onError`
+            // stays unhandled, as in the core.
+            if (isRejectionHandled(error, onErrorRef.current !== undefined)) {
+              markRejectionHandled(deferred.promise, error);
             }
             deferred.reject(error);
           });
