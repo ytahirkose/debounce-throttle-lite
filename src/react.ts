@@ -160,6 +160,117 @@ export function useThrottledValue<T>(
   return throttledValue;
 }
 
+type LimiterLifecycle = 'pre-mount' | 'mounted' | 'detached' | 'unmounted';
+
+interface LazyLimiter<L> {
+  /** Returns the live limiter, creating it on first use when allowed (see `useLazyLimiter`). */
+  get(): L | null;
+  /** Returns the live limiter without creating one. */
+  peek(): L | null;
+}
+
+function depsEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!Object.is(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+/**
+ * Owns one limiter instance (debounce / throttle / asyncDebounce) for a hook.
+ *
+ * - The limiter is created lazily on the first call, so calls made before this component's
+ *   own effects run (e.g. from a child's mount effect, a layout effect or a ref callback)
+ *   are not dropped. It is never created on the server (`typeof window === 'undefined'`).
+ * - The effect adopts that instance (same deps) or creates a new one when `deps` change.
+ * - Effect cleanup disposes the instance synchronously (unmount cancels pending work). Under
+ *   React StrictMode's simulated unmount/remount, child effects re-run and call again, lazily
+ *   creating a fresh instance that the re-run effect adopts, so no call made from an effect is lost.
+ * - After a real unmount, calls are ignored until the effect runs again (e.g. `<Activity>`).
+ */
+function useLazyLimiter<L extends { dispose(): void }>(
+  create: () => L,
+  deps: readonly unknown[],
+  onAttach?: (limiter: L) => () => void
+): LazyLimiter<L> {
+  const createRef = useRef(create);
+  const depsRef = useRef(deps);
+  // Render-phase writes are idempotent (latest options); they are read only by `get()`.
+  createRef.current = create;
+  depsRef.current = deps;
+
+  const stateRef = useRef<{
+    limiter: L | null;
+    deps: readonly unknown[];
+    lifecycle: LimiterLifecycle;
+    detach: (() => void) | undefined;
+  }>({ limiter: null, deps: [], lifecycle: 'pre-mount', detach: undefined });
+  const apiRef = useRef<LazyLimiter<L> | null>(null);
+  const onAttachRef = useRef(onAttach);
+  onAttachRef.current = onAttach;
+
+  const dispose = (): void => {
+    const state = stateRef.current;
+    const limiter = state.limiter;
+    state.limiter = null;
+    if (state.detach) {
+      const detach = state.detach;
+      state.detach = undefined;
+      detach();
+    }
+    limiter?.dispose();
+  };
+
+  const install = (): L => {
+    const state = stateRef.current;
+    const limiter = createRef.current();
+    state.limiter = limiter;
+    state.deps = depsRef.current;
+    state.detach = onAttachRef.current?.(limiter);
+    return limiter;
+  };
+
+  if (!apiRef.current) {
+    apiRef.current = {
+      get(): L | null {
+        const state = stateRef.current;
+        if (state.limiter) return state.limiter;
+        if (state.lifecycle === 'unmounted' || typeof window === 'undefined') return null;
+        return install();
+      },
+      peek: () => stateRef.current.limiter
+    };
+  }
+
+  useEffect(() => {
+    const state = stateRef.current;
+    state.lifecycle = 'mounted';
+    if (!state.limiter || !depsEqual(state.deps, deps)) {
+      dispose();
+      install();
+    }
+    return () => {
+      // Dispose synchronously (an unmount cancels pending work immediately, as before).
+      // `detached` still allows lazy re-creation, because React StrictMode re-runs child effects
+      // (which may call this limiter again) before re-running this effect. If the effect has not
+      // re-attached by the next microtask, this was a real unmount: block further calls and
+      // dispose anything created in between (e.g. by a call from a child's unmount cleanup).
+      state.lifecycle = 'detached';
+      dispose();
+      // A promise microtask (not `queueMicrotask`, which fake-timer libraries replace).
+      void Promise.resolve().then(() => {
+        if (state.lifecycle === 'detached') {
+          state.lifecycle = 'unmounted';
+          dispose();
+        }
+      });
+    };
+  }, deps);
+
+  return apiRef.current;
+}
+
 /**
  * Shared implementation of `useDebouncedCallback` / `useThrottledCallback`: a stable wrapper
  * (same identity across renders) delegating to a limiter that is recreated only when timing
@@ -171,37 +282,31 @@ function useLimitedCallback<T extends AnyFunction>(
   deps: readonly unknown[]
 ): DebouncedThrottledFunction<T> {
   const callbackRef = useRef<T>(callback);
-  const delegateRef = useRef<DebouncedThrottledFunction<T> | null>(null);
   const wrapperRef = useRef<DebouncedThrottledFunction<T> | null>(null);
 
   useEffect(() => {
     callbackRef.current = callback;
   });
 
-  useEffect(() => {
-    const limiter = create(function (this: unknown, ...args: Parameters<T>): ReturnType<T> {
-      return callbackRef.current.apply(this, args);
-    } as T);
-    delegateRef.current = limiter;
-    return () => {
-      limiter.dispose();
-      if (delegateRef.current === limiter) {
-        delegateRef.current = null;
-      }
-    };
-  }, deps);
+  const limiter = useLazyLimiter(
+    () =>
+      create(function (this: unknown, ...args: Parameters<T>): ReturnType<T> {
+        return callbackRef.current.apply(this, args);
+      } as T),
+    deps
+  );
 
   if (!wrapperRef.current) {
     const cancel = (): void => {
-      delegateRef.current?.cancel();
+      limiter.peek()?.cancel();
     };
-    const flush = (): ReturnType<T> | undefined => delegateRef.current?.flush();
-    const isPending = (): boolean => delegateRef.current?.isPending() ?? false;
+    const flush = (): ReturnType<T> | undefined => limiter.peek()?.flush();
+    const isPending = (): boolean => limiter.peek()?.isPending() ?? false;
     const dispose = (): void => {
-      delegateRef.current?.dispose();
+      limiter.peek()?.dispose();
     };
     const wrapped = function (this: unknown, ...args: Parameters<T>): ReturnType<T> | undefined {
-      return delegateRef.current?.apply(this, args);
+      return limiter.get()?.apply(this, args);
     } as DebouncedThrottledFunction<T>;
 
     wrapped.cancel = cancel;
@@ -221,8 +326,9 @@ function useLimitedCallback<T extends AnyFunction>(
  * Returns a stable debounced callback that always calls the latest `callback`
  * without resetting timers on re-render. StrictMode & SSR safe; disposes on unmount.
  *
- * Calls made before the component has mounted (e.g. during render or on the server) are
- * ignored and return `undefined`.
+ * Calls made from a child's mount effect, a layout effect or a ref callback (i.e. before this
+ * hook's own effect ran) are honoured. Calls on the server, or after the component unmounted,
+ * are ignored and return `undefined`.
  *
  * @example
  * ```tsx
@@ -303,7 +409,6 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
   const hasShouldRetry =
     typeof retry === 'object' && retry !== null && typeof retry.shouldRetry === 'function';
 
-  const delegateRef = useRef<AsyncDebouncedFunction<TArgs, TResult> | null>(null);
   const listenersRef = useRef<Set<() => void>>(new Set());
   const wrapperRef = useRef<UseAsyncDebounceResult<TArgs, TResult> | null>(null);
 
@@ -317,6 +422,74 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
       typeof retry === 'object' && retry !== null ? retry.shouldRetry : undefined;
   });
 
+  const notifyRef = useRef<() => void>(() => {
+    for (const listener of Array.from(listenersRef.current)) {
+      listener();
+    }
+  });
+
+  const limiter = useLazyLimiter<AsyncDebouncedFunction<TArgs, TResult>>(
+    () => {
+      const retryOption: RetryOptions | undefined =
+        retryRetries !== undefined
+          ? {
+              retries: retryRetries,
+              delay:
+                retryDelayKind === 'fn'
+                  ? (attempt: number) => retryDelayFnRef.current?.(attempt) ?? 0
+                  : retryDelayKind,
+              shouldRetry: hasShouldRetry
+                ? (error: unknown, attempt: number) =>
+                    retryShouldRetryFnRef.current?.(error, attempt) ?? true
+                : undefined
+            }
+          : undefined;
+
+      return asyncDebounce<TArgs, TResult>(
+        function (this: unknown, abortSignal: AbortSignal, ...args: TArgs) {
+          return fnRef.current.apply(this, [abortSignal, ...args]);
+        },
+        wait,
+        {
+          leading,
+          trailing,
+          maxWait,
+          signal,
+          onAbort,
+          onSuccess: hasOnSuccess
+            ? (result: TResult, ...args: TArgs) => onSuccessRef.current?.(result, ...args)
+            : undefined,
+          onError: hasOnError
+            ? (error: unknown, ...args: TArgs) => onErrorRef.current?.(error, ...args)
+            : undefined,
+          retry: retryOption
+        }
+      );
+    },
+    [
+      wait,
+      leading,
+      trailing,
+      maxWait,
+      signal,
+      onAbort,
+      hasOnSuccess,
+      hasOnError,
+      retryRetries,
+      retryDelayKind,
+      hasShouldRetry
+    ],
+    (instance) => {
+      const notify = notifyRef.current;
+      const unsubscribe = instance.subscribe(notify);
+      notify();
+      return () => {
+        unsubscribe();
+        notify();
+      };
+    }
+  );
+
   const subscribe = useCallback((listener: () => void): (() => void) => {
     listenersRef.current.add(listener);
     return () => {
@@ -324,98 +497,31 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
     };
   }, []);
 
-  const getState = useCallback(
-    (): AsyncExecutionState =>
-      delegateRef.current ? delegateRef.current.getState() : INITIAL_ASYNC_STATE,
-    []
-  );
+  const getState = useCallback((): AsyncExecutionState => {
+    const instance = limiter.peek();
+    return instance ? instance.getState() : INITIAL_ASYNC_STATE;
+  }, []);
 
   const getServerSnapshot = useCallback((): AsyncExecutionState => INITIAL_ASYNC_STATE, []);
 
   const state = useSyncExternalStore(subscribe, getState, getServerSnapshot);
 
-  useEffect(() => {
-    const notify = (): void => {
-      for (const listener of Array.from(listenersRef.current)) {
-        listener();
-      }
-    };
-
-    const retryOption: RetryOptions | undefined =
-      retryRetries !== undefined
-        ? {
-            retries: retryRetries,
-            delay:
-              retryDelayKind === 'fn'
-                ? (attempt: number) => retryDelayFnRef.current?.(attempt) ?? 0
-                : retryDelayKind,
-            shouldRetry: hasShouldRetry
-              ? (error: unknown, attempt: number) =>
-                  retryShouldRetryFnRef.current?.(error, attempt) ?? true
-              : undefined
-          }
-        : undefined;
-
-    const instance = asyncDebounce<TArgs, TResult>(
-      function (this: unknown, abortSignal: AbortSignal, ...args: TArgs) {
-        return fnRef.current.apply(this, [abortSignal, ...args]);
-      },
-      wait,
-      {
-        leading,
-        trailing,
-        maxWait,
-        signal,
-        onAbort,
-        onSuccess: hasOnSuccess
-          ? (result: TResult, ...args: TArgs) => onSuccessRef.current?.(result, ...args)
-          : undefined,
-        onError: hasOnError
-          ? (error: unknown, ...args: TArgs) => onErrorRef.current?.(error, ...args)
-          : undefined,
-        retry: retryOption
-      }
-    );
-
-    delegateRef.current = instance;
-    const unsubscribe = instance.subscribe(notify);
-    notify();
-
-    return () => {
-      unsubscribe();
-      instance.dispose();
-      if (delegateRef.current === instance) {
-        delegateRef.current = null;
-      }
-      notify();
-    };
-  }, [
-    wait,
-    leading,
-    trailing,
-    maxWait,
-    signal,
-    onAbort,
-    hasOnSuccess,
-    hasOnError,
-    retryRetries,
-    retryDelayKind,
-    hasShouldRetry
-  ]);
-
   if (!wrapperRef.current) {
     const cancel = (reason?: unknown): void => {
-      delegateRef.current?.cancel(reason);
+      limiter.peek()?.cancel(reason);
     };
-    const flush = (): Promise<TResult | undefined> =>
-      delegateRef.current ? delegateRef.current.flush() : Promise.resolve(undefined);
-    const pending = (): boolean => delegateRef.current?.pending() ?? false;
+    const flush = (): Promise<TResult | undefined> => {
+      const instance = limiter.peek();
+      return instance ? instance.flush() : Promise.resolve(undefined);
+    };
+    const pending = (): boolean => limiter.peek()?.pending() ?? false;
     const dispose = (): void => {
-      delegateRef.current?.dispose();
+      limiter.peek()?.dispose();
     };
 
     const wrapped = function (this: unknown, ...args: TArgs): Promise<TResult> {
-      if (!delegateRef.current) {
+      const instance = limiter.get();
+      if (!instance) {
         const deferred = createDeferred<TResult>();
         settleAbortedDeferred(
           deferred,
@@ -424,7 +530,7 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
         );
         return deferred.promise;
       }
-      return delegateRef.current.apply(this, args);
+      return instance.apply(this, args);
     } as UseAsyncDebounceResult<TArgs, TResult>;
 
     wrapped.cancel = cancel;
