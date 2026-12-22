@@ -15,12 +15,22 @@ function monotonicNow(): number {
     : Date.now();
 }
 
-function assertPositive(name: string, value: unknown): asserts value is number {
-  if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
-    throw new TypeError(
-      `rateLimit: \`${name}\` must be a positive number (or Infinity), received ${String(value)}`
-    );
+function assertNumber(name: string, value: unknown): asserts value is number {
+  if (typeof value !== 'number' || Number.isNaN(value)) {
+    throw new TypeError(`rateLimit: \`${name}\` must be a number, received ${String(value)}`);
   }
+}
+
+const warned = new Set<string>();
+
+/** Dev-only, once per message: odd-but-accepted options keep their 1.7 behaviour. */
+function warnOnce(message: string): void {
+  if (warned.has(message)) return;
+  warned.add(message);
+  const env =
+    typeof process !== 'undefined' && process.env ? process.env.NODE_ENV : undefined;
+  if (env === 'production' || typeof console === 'undefined') return;
+  console.warn(`debounce-throttle-lite: ${message}`);
 }
 
 function assertCost(value: unknown): asserts value is number {
@@ -45,12 +55,15 @@ function assertCost(value: unknown): asserts value is number {
  *
  * A rejected call returns `undefined` and invokes `onReject(...args)`. A call that runs consumes
  * its units even if `func` throws. Use `.remaining()` and `.msUntilNextSlot(units?)` to show quota
- * in a UI or back off before retrying. Time is measured with `performance.now()` when available.
+ * in a UI or back off before retrying. Time is measured with `performance.now()` when available
+ * (pass `now` to use another clock, e.g. under fake timers that do not fake `performance`).
  *
  * @param func - The function to rate-limit
- * @param options - `limit` (> 0, or `Infinity`) and `window` (ms, > 0) are required
+ * @param options - `limit` and `window` (ms) are required numbers. `limit: 0` (or negative) rejects
+ *   every call; `limit: Infinity` allows every call. Without `cost`, a fractional `limit` is floored.
+ *   A `window` `<= 0` means "no limit" and `Infinity` a lifetime quota (1.7 behaviour; a dev warning is logged).
  * @returns The rate-limited function
- * @throws {TypeError} When `limit`/`window` are missing, non-positive or `NaN`, `cost` is negative
+ * @throws {TypeError} When `limit`/`window` are missing, not numbers or `NaN`, `cost` is negative
  *   or not finite, or `windowType` is unknown. A `cost` function returning such a value makes that
  *   call throw a `TypeError` (no units are consumed).
  *
@@ -79,8 +92,12 @@ export function rateLimit<T extends AnyFunction>(
     throw new TypeError('rateLimit: an options object `{ limit, window }` is required');
   }
   const { signal, onReject, windowType = 'sliding', cost = 1 } = options;
-  assertPositive('limit', options.limit);
-  assertPositive('window', options.window);
+  assertNumber('limit', options.limit);
+  assertNumber('window', options.window);
+  if (options.now !== undefined && typeof options.now !== 'function') {
+    throw new TypeError('rateLimit: `now` must be a function returning milliseconds');
+  }
+  const clock: () => number = options.now ?? monotonicNow;
   if (windowType !== 'sliding' && windowType !== 'fixed') {
     throw new TypeError(
       `rateLimit: \`windowType\` must be 'sliding' or 'fixed', received ${String(windowType)}`
@@ -89,10 +106,23 @@ export function rateLimit<T extends AnyFunction>(
   if (typeof cost !== 'function') {
     assertCost(cost);
   }
-  const limit = options.limit;
-  const windowMs = options.window;
+  // 1.7-compatible normalization: without `cost`, limits count calls and are floored.
+  const rawLimit = options.limit;
+  if (rawLimit < 0) warnOnce(`rateLimit limit ${rawLimit} is negative; every call is rejected.`);
+  const limit =
+    rawLimit === Infinity
+      ? Infinity
+      : Number.isFinite(rawLimit)
+        ? Math.max(0, options.cost === undefined ? Math.floor(rawLimit) : rawLimit)
+        : 0;
+  const rawWindow = options.window;
+  const windowMs = rawWindow > 0 ? rawWindow : 0; // Infinity = lifetime quota
+  if (windowMs === 0) {
+    warnOnce(`rateLimit window ${rawWindow} is not positive; calls are not limited.`);
+  }
   const sliding = windowType === 'sliding';
   const unlimited = limit === Infinity;
+  const rejectAll = limit <= 0;
 
   // Sliding: start times and costs of executions inside the current window (oldest at `head`).
   let times: number[] = [];
@@ -112,7 +142,7 @@ export function rateLimit<T extends AnyFunction>(
 
   function prune(now: number): void {
     if (sliding) {
-      // Clock moved backwards (only possible with the Date.now fallback): restart the window
+      // Clock moved backwards (Date.now fallback or a custom `now`): restart the window
       // from `now`, keeping the units already used.
       if (times.length > head && times[times.length - 1] > now) {
         for (let i = head; i < times.length; i++) {
@@ -141,18 +171,18 @@ export function rateLimit<T extends AnyFunction>(
   }
 
   function remaining(): number {
-    if (signal?.aborted) return 0;
+    if (signal?.aborted || rejectAll) return 0;
     if (unlimited) return Infinity;
-    prune(monotonicNow());
+    prune(clock());
     return Math.max(0, limit - used());
   }
 
   function msUntilNextSlot(units: number = typeof cost === 'number' ? cost : 1): number {
     assertCost(units);
-    if (signal?.aborted) return Infinity;
+    if (signal?.aborted || rejectAll) return Infinity;
     if (unlimited) return 0;
     if (units > limit) return Infinity;
-    const now = monotonicNow();
+    const now = clock();
     prune(now);
     if (used() + units <= limit) return 0;
     if (!sliding) {
@@ -187,26 +217,29 @@ export function rateLimit<T extends AnyFunction>(
   }
 
   function limited(this: unknown, ...args: Parameters<T>): ReturnType<T> | undefined {
-    if (signal?.aborted) {
+    if (signal?.aborted || rejectAll) {
       onReject?.(...args);
       return undefined;
     }
     if (!unlimited) {
       const units = typeof cost === 'function' ? cost(...args) : cost;
       assertCost(units);
-      const now = monotonicNow();
-      prune(now);
+      const time = clock();
+      prune(time);
       if (units > limit || used() + units > limit) {
         onReject?.(...args);
         return undefined;
       }
-      if (sliding) {
-        times.push(now);
-        costs.push(units);
-        usedUnits += units;
-      } else {
-        if (windowStart === undefined) windowStart = now;
-        windowUnits += units;
+      // Zero-cost calls change no accounting, so they are not recorded (keeps memory bounded).
+      if (units > 0) {
+        if (sliding) {
+          times.push(time);
+          costs.push(units);
+          usedUnits += units;
+        } else {
+          if (windowStart === undefined) windowStart = time;
+          windowUnits += units;
+        }
       }
     }
     return func.apply(this, args);

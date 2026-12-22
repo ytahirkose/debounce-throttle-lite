@@ -64,22 +64,21 @@ describe('rateLimit (1.8.0)', () => {
     jest.useRealTimers();
   });
 
-  it('throws a TypeError for missing / non-positive / NaN limit or window', () => {
+  it('throws a TypeError only for non-number / NaN limit or window and bad cost/windowType/now', () => {
     const fn = (): void => undefined;
     const bad: unknown[] = [
       {},
       { window: 1000 },
       { limit: 1 },
-      { limit: 0, window: 1000 },
-      { limit: -1, window: 1000 },
       { limit: NaN, window: 1000 },
-      { limit: 1, window: 0 },
-      { limit: 1, window: -5 },
       { limit: 1, window: NaN },
       { limit: '5', window: 1000 },
+      { limit: 1, window: '1000' },
       { limit: 1, window: 1000, cost: -1 },
       { limit: 1, window: 1000, cost: NaN },
-      { limit: 1, window: 1000, windowType: 'rolling' }
+      { limit: 1, window: 1000, cost: Infinity },
+      { limit: 1, window: 1000, windowType: 'rolling' },
+      { limit: 1, window: 1000, now: 5 }
     ];
     for (const options of bad) {
       expect(() => rateLimit(fn, options as never)).toThrow(TypeError);
@@ -87,6 +86,125 @@ describe('rateLimit (1.8.0)', () => {
     expect(() => rateLimit(fn, undefined as never)).toThrow(TypeError);
     expect(() => rateLimit(fn, { limit: Infinity, window: 1000 })).not.toThrow();
     expect(() => rateLimit(fn, { limit: 5, window: Infinity })).not.toThrow();
+  });
+
+  it('keeps 1.7 semantics for limit 0 / negative (reject all) and window <= 0 (unlimited, dev warning once)', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      let runs = 0;
+      const fn = (): void => {
+        runs += 1;
+      };
+      const zero = rateLimit(fn, { limit: 0, window: 1000 });
+      const negative = rateLimit(fn, { limit: -1, window: 1000 });
+      zero();
+      negative();
+      expect(runs).toBe(0);
+      expect(zero.remaining()).toBe(0);
+      expect(negative.msUntilNextSlot()).toBe(Infinity);
+
+      const noWindow = rateLimit(fn, { limit: 1, window: 0 });
+      rateLimit(fn, { limit: 1, window: 0 });
+      for (let i = 0; i < 5; i++) noWindow();
+      expect(runs).toBe(5);
+      expect(noWindow.remaining()).toBe(1);
+      const windowWarnings = warn.mock.calls.filter((c) => String(c[0]).includes('window 0'));
+      expect(windowWarnings).toHaveLength(1);
+
+      const previous = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      try {
+        rateLimit(fn, { limit: 1, window: -77 });
+      } finally {
+        process.env.NODE_ENV = previous;
+      }
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('-77'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('floors fractional limits without cost (integer remaining), keeps them with cost (#8)', () => {
+    let runs = 0;
+    const counted = rateLimit(() => (runs += 1), { limit: 2.5, window: 1000 });
+    expect(counted.remaining()).toBe(2);
+    counted();
+    counted();
+    counted();
+    expect(runs).toBe(2);
+    expect(counted.remaining()).toBe(0);
+
+    const weighted = rateLimit(() => undefined, { limit: 2.5, window: 1000, cost: 0.5 });
+    expect(weighted.remaining()).toBe(2.5);
+    weighted();
+    expect(weighted.remaining()).toBe(2);
+  });
+
+  it('uses an injected `now` clock instead of performance.now (#3)', () => {
+    let t = 0;
+    const perf = jest.spyOn(performance, 'now');
+    const limited = rateLimit(() => 'ok', { limit: 1, window: 100, now: () => t });
+    expect(limited()).toBe('ok');
+    expect(limited()).toBeUndefined();
+    t = 40;
+    expect(limited.msUntilNextSlot()).toBe(60);
+    t = 100;
+    expect(limited()).toBe('ok');
+    expect(perf).not.toHaveBeenCalled();
+    perf.mockRestore();
+  });
+
+  it('does not record zero-cost calls (#2)', () => {
+    let t = 0;
+    const limited = rateLimit((units: number) => `ran ${units}`, {
+      limit: 1,
+      window: Infinity,
+      cost: (units: number) => units,
+      now: () => t
+    });
+    const push = jest.spyOn(Array.prototype, 'push');
+    let pushes = 0;
+    try {
+      for (let i = 0; i < 10_000; i++) {
+        t += 1;
+        limited(0);
+      }
+      pushes = push.mock.calls.length;
+    } finally {
+      push.mockRestore();
+    }
+    expect(pushes).toBe(0);
+    expect(limited.remaining()).toBe(1);
+    expect(limited(1)).toBe('ran 1');
+    expect(limited.remaining()).toBe(0);
+    expect(limited(1)).toBeUndefined();
+    expect(limited(0)).toBe('ran 0');
+  });
+
+  it('compacts the sliding queue under sustained saturating load (#6)', () => {
+    let t = 0;
+    const limit = 5000;
+    const limited = rateLimit(() => undefined, { limit, window: 1000, now: () => t });
+    const slice = jest.spyOn(Array.prototype, 'slice');
+    let compactions = 0;
+    let largest = 0;
+    try {
+      for (let ms = 0; ms < 5000; ms++) {
+        t = ms;
+        for (let k = 0; k < 10; k++) limited();
+      }
+      for (const [i, call] of slice.mock.calls.entries()) {
+        if (typeof call[0] === 'number' && call[0] > 0) {
+          compactions += 1;
+          largest = Math.max(largest, (slice.mock.contexts[i] as unknown[]).length);
+        }
+      }
+    } finally {
+      slice.mockRestore();
+    }
+    // Without compaction the queue would grow to ~25k entries and never be sliced.
+    expect(compactions).toBeGreaterThan(0);
+    expect(largest).toBeLessThanOrEqual(2 * limit + 1100);
   });
 
   it('remaining() is 0 and msUntilNextSlot() is Infinity once the signal aborted (B5)', () => {

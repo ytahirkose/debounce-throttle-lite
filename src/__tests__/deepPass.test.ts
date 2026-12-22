@@ -269,8 +269,17 @@ describe('rateLimit', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
-  it('Infinity allows everything (0/NaN limits throw since 1.8.0, see secondPass.test.ts)', () => {
+  it('normalizes limit: 0/negative rejects everything, Infinity allows everything', () => {
     const fn = jest.fn();
+    const none = rateLimit(fn, { limit: 0, window: 1000 });
+    const negative = rateLimit(fn, { limit: -3, window: 1000 });
+    none();
+    negative();
+    expect(fn).not.toHaveBeenCalled();
+    expect(none.msUntilNextSlot()).toBe(Infinity);
+    expect(none.remaining()).toBe(0);
+    expect(negative.remaining()).toBe(0);
+
     const all = rateLimit(fn, { limit: Infinity, window: 1000 });
     for (let i = 0; i < 100; i++) all();
     expect(fn).toHaveBeenCalledTimes(100);

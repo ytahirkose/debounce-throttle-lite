@@ -384,11 +384,17 @@ export interface AsyncBatchDebouncedFunction<TItem, TResult> extends SymbolDispo
  */
 export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
   /**
-   * Maximum units (executions, or `cost` units) allowed per window. Must be `> 0`;
-   * `Infinity` = unlimited. Missing, `0`, negative or `NaN` throws a `TypeError` (since 1.8.0).
+   * Maximum units (executions, or `cost` units) allowed per window; `Infinity` = unlimited.
+   * `0` or negative rejects every call (a kill switch, as in 1.7). Without `cost`, fractional
+   * limits are floored (so `remaining()` stays an integer). A non-number or `NaN` (including a
+   * missing `limit`) throws a `TypeError` (since 1.8.0).
    */
   limit: number;
-  /** Window length in milliseconds (`> 0`; `Infinity` = a lifetime quota). Invalid values throw a `TypeError`. */
+  /**
+   * Window length in milliseconds; `Infinity` = a lifetime quota. `0` or negative means calls are
+   * not limited (1.7 behaviour; a one-time dev warning is logged). A non-number or `NaN`
+   * (including a missing `window`) throws a `TypeError` (since 1.8.0).
+   */
   window: number;
   /**
    * `'sliding'` (default): any `window`-ms span holds at most `limit` units.
@@ -401,6 +407,12 @@ export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
    * exceeds `limit` is rejected immediately (it could never fit).
    */
   cost?: number | ((...args: TArgs) => number);
+  /**
+   * Clock in milliseconds (default: `performance.now()`, falling back to `Date.now()`). Pass it
+   * when tests use fake timers that do not fake `performance` (e.g. `now: () => Date.now()`
+   * with Jest/Vitest modern fake timers), or to drive the limiter from your own clock.
+   */
+  now?: () => number;
   /** Called with the call's arguments whenever a call is rejected */
   onReject?: (...args: TArgs) => void;
   /** Optional AbortSignal; once aborted, every call is rejected */
