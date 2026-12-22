@@ -62,8 +62,10 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "lint": "eslint \"src/**/*.ts\" scripts",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build && npm run test:dist",
-    "test:dist": "node scripts/smoke-dist.mjs"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build && npm run test:dist && npm run test:runtime",
+    "test:dist": "node scripts/smoke-dist.mjs",
+    "test:pack": "node scripts/smoke-pack.mjs",
+    "test:runtime": "node scripts/smoke-runtime.mjs"
   },
   "keywords": [
     "debounce",
