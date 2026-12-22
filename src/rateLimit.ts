@@ -23,12 +23,20 @@ function assertNumber(name: string, value: unknown): asserts value is number {
 
 const warned = new Set<string>();
 
-/** Dev-only, once per message: odd-but-accepted options keep their 1.7 behaviour. */
+/**
+ * Development-only, once per message: odd-but-accepted options keep their 1.7 behaviour.
+ * Reads `process.env.NODE_ENV` literally so bundlers can replace it (`"production"` silences it).
+ * Without a `process` global (plain browsers, the UMD bundle) nothing is logged.
+ */
 function warnOnce(message: string): void {
   if (warned.has(message)) return;
   warned.add(message);
-  const env =
-    typeof process !== 'undefined' && process.env ? process.env.NODE_ENV : undefined;
+  let env: string | undefined;
+  try {
+    env = process.env.NODE_ENV;
+  } catch {
+    return;
+  }
   if (env === 'production' || typeof console === 'undefined') return;
   console.warn(`debounce-throttle-lite: ${message}`);
 }
@@ -61,7 +69,7 @@ function assertCost(value: unknown): asserts value is number {
  * @param func - The function to rate-limit
  * @param options - `limit` and `window` (ms) are required numbers. `limit: 0` (or negative) rejects
  *   every call; `limit: Infinity` allows every call. Without `cost`, a fractional `limit` is floored.
- *   A `window` `<= 0` means "no limit" and `Infinity` a lifetime quota (1.7 behaviour; a dev warning is logged).
+ *   A `window` that is `<= 0` or `Infinity` limits nothing (1.7 behaviour; a development warning is logged).
  * @returns The rate-limited function
  * @throws {TypeError} When `limit`/`window` are missing, not numbers or `NaN`, `cost` is negative
  *   or not finite, or `windowType` is unknown. A `cost` function returning such a value makes that
@@ -116,9 +124,10 @@ export function rateLimit<T extends AnyFunction>(
         ? Math.max(0, options.cost === undefined ? Math.floor(rawLimit) : rawLimit)
         : 0;
   const rawWindow = options.window;
-  const windowMs = rawWindow > 0 ? rawWindow : 0; // Infinity = lifetime quota
+  // As in 1.7: a window that is not a positive finite number (incl. Infinity) limits nothing.
+  const windowMs = Number.isFinite(rawWindow) && rawWindow > 0 ? rawWindow : 0;
   if (windowMs === 0) {
-    warnOnce(`rateLimit window ${rawWindow} is not positive; calls are not limited.`);
+    warnOnce(`rateLimit window ${rawWindow} is not a positive finite number; calls are not limited.`);
   }
   const sliding = windowType === 'sliding';
   const unlimited = limit === Infinity;
@@ -217,13 +226,18 @@ export function rateLimit<T extends AnyFunction>(
   }
 
   function limited(this: unknown, ...args: Parameters<T>): ReturnType<T> | undefined {
-    if (signal?.aborted || rejectAll) {
+    if (signal?.aborted) {
+      onReject?.(...args);
+      return undefined;
+    }
+    // Validated for every call (also with `limit <= 0` / `Infinity`), as documented.
+    const units = typeof cost === 'function' ? cost(...args) : cost;
+    assertCost(units);
+    if (rejectAll) {
       onReject?.(...args);
       return undefined;
     }
     if (!unlimited) {
-      const units = typeof cost === 'function' ? cost(...args) : cost;
-      assertCost(units);
       const time = clock();
       prune(time);
       if (units > limit || used() + units > limit) {

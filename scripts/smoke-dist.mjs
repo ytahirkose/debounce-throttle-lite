@@ -129,6 +129,13 @@ const sandbox = { setTimeout, clearTimeout, AbortController };
 sandbox.globalThis = sandbox;
 vm.runInNewContext(umdSource, sandbox);
 check('umd', sandbox.DebounceThrottle);
+{
+  // Browser-like realm without `process`: the development warning must stay silent.
+  const warnings = [];
+  sandbox.console = { warn: (...a) => warnings.push(a.join(' ')) };
+  sandbox.DebounceThrottle.rateLimit(() => 0, { limit: 1, window: 0 });
+  assert.deepEqual(warnings, [], 'umd: no rateLimit warning without process');
+}
 
 // Verify `"use client";` at byte 0 of React ESM and CJS outputs
 const reactEsm = readFileSync(new URL('dist/react.js', root), 'utf8');

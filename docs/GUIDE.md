@@ -317,7 +317,7 @@ right after a trailing call because it is built on `debounce` with `maxWait`.
 It creates no timers, so there is nothing pending to flush or cancel. Time is measured with the
 monotonic `performance.now()` (falling back to `Date.now()`), so changing the system clock cannot
 lock or reset the quota (pass `now: () => number` to use another clock, e.g. under fake timers that
-leave `performance` real). `limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window: Infinity` is a lifetime quota; a `window` `<= 0` does not limit anything (1.7 behaviour; a one-time development warning is logged). An invalid `cost`/`windowType`/`now` throws a
+leave `performance` real). `limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window` should be a positive finite number of ms: a `window` `<= 0` or `Infinity` does not limit anything (1.7 behaviour; a one-time warning is logged when `process.env.NODE_ENV` is readable and not `"production"`, so production bundles and plain `<script>`/UMD use stay silent). A cost function is validated on every call, also with `limit: 0` or `Infinity`. `msUntilNextSlot()` is rounded up to whole milliseconds, so waiting that long with `setTimeout` never retries too early. An invalid `cost`/`windowType`/`now` throws a
 `TypeError` too. A call that runs consumes its units even if it throws; a zero-cost call always
 runs and is not recorded.
 
@@ -384,9 +384,17 @@ Callback hooks return a stable function (safe in dependency arrays) that always 
 callback. Calls are honoured from the first commit on, including calls from a child's mount effect,
 a layout effect or a ref callback; calls during server rendering or after unmount are ignored
 (`useAsyncDebounce` rejects them with an `AbortError`). A call made while the hook's effect is
-between cleanup and re-run (React StrictMode's simulated remount, or a timing option change) is
-replayed on the new limiter; if the component really unmounted it is dropped, so e.g. a call from a
-child's unmount cleanup never runs. The latest callback is published in `useInsertionEffect`, so a
+detached (between cleanup and re-run: React StrictMode's simulated remount, a timing option change,
+or an `<Activity>` becoming visible again) is queued and replayed on the re-attached limiter in the
+same commit; if the effect has not re-attached by the next microtask the component is gone, and the
+call is dropped (`useAsyncDebounce` settles it as aborted, without unhandled rejections), so e.g. a
+call from a child's unmount cleanup never runs. In development, StrictMode's simulated unmount runs
+child cleanups once, so a "save on unmount" call from a child cleanup is replayed once there;
+production never does this. Queued calls count for `isPending()`/`pending()`; `cancel()` and
+`dispose()` drop them (async ones reject with `AbortError`), and `flush()` runs them immediately. If
+a replayed callback throws, the other queued calls still run, the hook stays intact, and the first
+error is rethrown asynchronously via `reportError` (or a `setTimeout`), like an error thrown from a
+debounce timer. The latest callback is published in `useInsertionEffect`, so a
 child's layout or passive effect always calls the current one. Early calls (before the hook's own
 effect) need a browser-like global `window`; in non-DOM renderers or environments without it
 (React Native without a `window` shim, Ink, Web Workers, Deno without `window`) such calls are
@@ -405,7 +413,7 @@ the timer.
 - **Browser UMD (minified):** `dist/index.umd.min.js` (`window.DebounceThrottle`), also exported as
   `debounce-throttle-lite/umd` (for `<script>`/CDN use only: it has no module exports, so bundlers
   and Node.js should import the package root) and served by unpkg / jsDelivr.
-  Full bundle ≈ 6 KB min+gzip (6293 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
+  Full bundle ≈ 6 KB min+gzip (6300 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
 - **TypeScript Declarations:** `dist/index.d.ts` (ESM) and `dist/index.d.cts` (CommonJS), with
   explicit file extensions so `moduleResolution: node16/nodenext` works; zero `@types/node`
   dependency. `[Symbol.dispose]` is typed only when your `lib` includes `esnext.disposable`, so the

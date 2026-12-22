@@ -88,6 +88,52 @@ describe('rateLimit (1.8.0)', () => {
     expect(() => rateLimit(fn, { limit: 5, window: Infinity })).not.toThrow();
   });
 
+  it('window: Infinity limits nothing, as in 1.7 (E)', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      let runs = 0;
+      const limited = rateLimit(() => (runs += 1), { limit: 2, window: Infinity });
+      for (let i = 0; i < 10; i++) limited();
+      expect(runs).toBe(10);
+      expect(limited.remaining()).toBe(2);
+      expect(limited.msUntilNextSlot()).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('validates a cost function on every call, also with limit <= 0 or Infinity (H)', () => {
+    const bad = (): number => -1;
+    expect(() => rateLimit(() => 1, { limit: 0, window: 1000, cost: bad })()).toThrow(TypeError);
+    expect(() => rateLimit(() => 1, { limit: Infinity, window: 1000, cost: bad })()).toThrow(
+      TypeError
+    );
+    const aborted = new AbortController();
+    aborted.abort();
+    // An aborted signal rejects before anything else runs.
+    expect(
+      rateLimit(() => 1, { limit: 1, window: 1000, cost: bad, signal: aborted.signal })()
+    ).toBeUndefined();
+  });
+
+  it('the development warning reads process.env.NODE_ENV (silent for production) (F)', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const previous = process.env.NODE_ENV;
+    let messages: string[] = [];
+    try {
+      process.env.NODE_ENV = 'production';
+      rateLimit(() => 0, { limit: 1, window: -101 });
+      process.env.NODE_ENV = 'development';
+      rateLimit(() => 0, { limit: 1, window: -102 });
+      messages = warn.mock.calls.map((c) => String(c[0]));
+    } finally {
+      process.env.NODE_ENV = previous;
+      warn.mockRestore();
+    }
+    expect(messages.some((m) => m.includes('-101'))).toBe(false);
+    expect(messages.some((m) => m.includes('-102'))).toBe(true);
+  });
+
   it('keeps 1.7 semantics for limit 0 / negative (reject all) and window <= 0 (unlimited, dev warning once)', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
@@ -158,7 +204,7 @@ describe('rateLimit (1.8.0)', () => {
     let t = 0;
     const limited = rateLimit((units: number) => `ran ${units}`, {
       limit: 1,
-      window: Infinity,
+      window: 1e12,
       cost: (units: number) => units,
       now: () => t
     });

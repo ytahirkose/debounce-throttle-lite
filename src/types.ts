@@ -391,8 +391,9 @@ export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
    */
   limit: number;
   /**
-   * Window length in milliseconds; `Infinity` = a lifetime quota. `0` or negative means calls are
-   * not limited (1.7 behaviour; a one-time dev warning is logged). A non-number or `NaN`
+   * Window length in milliseconds (a positive finite number). `0`, negative or `Infinity` means
+   * calls are not limited (1.7 behaviour; a one-time warning is logged when `process.env.NODE_ENV`
+   * is readable and not `"production"`). A non-number or `NaN`
    * (including a missing `window`) throws a `TypeError` (since 1.8.0).
    */
   window: number;
