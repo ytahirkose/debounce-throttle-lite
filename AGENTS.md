@@ -13,8 +13,20 @@ npm run typecheck   # tsc --noEmit
 npm run lint        # eslint "src/**/*.ts" scripts
 npm test            # jest (ts-jest, node testEnvironment)
 npm run build       # rollup -c && node scripts/fix-dts.mjs
-npm run test:dist   # node scripts/smoke-dist.mjs (ESM/CJS/UMD/React + dts node16 fixtures)
+npm run test:dist   # node scripts/smoke-dist.mjs (ESM/CJS/UMD/React, shared core chunk, dts node16 fixtures)
 ```
+
+Extra checks (CI runs them on Node 18/20/22/24 against the Node 22 build, plus Bun and Deno):
+
+```bash
+npm run test:runtime  # scripts/smoke-runtime.mjs: runtime-agnostic import of dist/index.js
+npm run test:pack     # scripts/smoke-pack.mjs: npm pack -> install tarball -> ESM/CJS import
+```
+
+Notes: the build toolchain (`@rollup/plugin-terser` 1.x) needs Node >= 20; the published package
+supports Node >= 18. `src/__tests__/react.dom.test.ts` runs against real React (19 by default; CI
+also installs React 18) in happy-dom and is skipped on Node < 20. `src/__tests__/react.test.ts`
+uses a mock React.
 
 To inspect what will be published:
 
@@ -34,10 +46,10 @@ npm pack --dry-run --json --cache /tmp/npm-cache
 - `src/batchDebounce.ts` — `batchDebounce` & `asyncBatchDebounce`.
 - `src/keyedDebounce.ts` — Per-key `keyedDebounce` with `Map` auto-GC & LRU eviction flush.
 - `src/rafThrottle.ts` — `rafThrottle` with `setTimeout(..., 16)` fallback.
-- `src/rateLimit.ts` — `rateLimit` (sliding/fixed window, rejects over-quota calls, no timers).
-- `src/react.ts` — Optional `debounce-throttle-lite/react` hooks (`useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce`).
+- `src/rateLimit.ts` — `rateLimit` (sliding/fixed window, weighted `cost`, monotonic clock, O(1) amortized head-index queue, rejects over-quota calls, no timers, `TypeError` on invalid options).
+- `src/react.ts` — Optional `debounce-throttle-lite/react` hooks (`useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce`). Callback hooks use `useLazyLimiter`: limiter created lazily on first call (never on the server), options published in `useInsertionEffect`, disposed synchronously on cleanup. Linted with `eslint-plugin-react-hooks` (incl. React Compiler rules): no render-phase ref access.
 - `src/react-ambient.d.ts` — Internal ambient `declare module 'react'` shim so `tsc` builds without installing `@types/react`. Never emit or reference this file in `dist/`.
-- `rollup.config.js` — Builds `dist/index.{js,cjs,umd.min.js}` and `dist/react.{js,cjs}` (`external: ['react']`).
+- `rollup.config.js` — Code-split ESM/CJS builds: entries `dist/index.{js,cjs}` and `dist/react.{js,cjs}` share one `dist/core.{js,cjs}` chunk (`external: ['react']`); self-contained `dist/index.umd.min.js`.
 - `scripts/fix-dts.mjs` — Post-build script that rewrites relative `.d.ts` specifiers to `.js`, emits `.d.cts` twins with `.cjs`, and prepends `"use client";\n` at byte 0 of `dist/react.js` and `dist/react.cjs`.
 - `scripts/smoke-dist.mjs` — Verifies ESM/CJS/UMD/React outputs, `"use client";` byte-0 directive, zero Node-only declaration leaks, and `tsc -p` against `scripts/dts-fixtures/` (`moduleResolution: node16`, with & without `esnext.disposable`).
 
@@ -51,4 +63,6 @@ npm pack --dry-run --json --cache /tmp/npm-cache
 6. **Abort & timer hygiene.** Clear debounce/throttle/retry timers and detach `AbortSignal` listeners in `.dispose()`; never retry after abort/cancel; increment `cancelGen`/`invokeGen` guards against re-entrant abort listeners.
 7. **Do not commit, tag, push, or publish** unless explicitly requested by the maintainer.
 8. **Timer delays go through `normalizeDelay()`** (clamps to `0..2147483647`); `maxWait: Infinity` means no maximum.
-9. **User callbacks (`onSuccess`, `onError`) must never produce unhandled rejections**; a throwing callback's error becomes the call's rejection.
+9. **Async user callbacks (`onSuccess`, `onError`) must never produce unhandled rejections from inside the library**; a throwing callback's error becomes the call's rejection, and a rejection already handled by a normally-returning `onError` is marked handled. Sync `batchDebounce` callbacks throw synchronously by design.
+10. **`throttle` never invokes sooner than `wait` after the previous invocation** (property test in `src/__tests__/secondPass.test.ts`).
+11. **`rateLimit` uses `performance.now()`** (fallback `Date.now()`); keep it O(1) amortized per call.

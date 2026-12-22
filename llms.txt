@@ -1,6 +1,6 @@
 # debounce-throttle-lite
 
-> Zero-dependency TypeScript debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, asyncBatchDebounce, keyedDebounce, rafThrottle, rateLimit, and optional React 18/19 hooks (`debounce-throttle-lite/react`). Full UMD bundle is ~5.5 KB min+gzip (5625 bytes); ESM is tree-shakeable.
+> Zero-dependency TypeScript debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, asyncBatchDebounce, keyedDebounce, rafThrottle, rateLimit, and optional React 18/19 hooks (`debounce-throttle-lite/react`). Full UMD bundle is ~6 KB min+gzip (6066 bytes); ESM is tree-shakeable (`debounce` alone ≈ 0.7 KB).
 
 ## Install
 
@@ -10,7 +10,8 @@ npm install debounce-throttle-lite
 
 - Package root (`debounce-throttle-lite`): framework-agnostic, zero runtime dependencies, ESM + CJS + UMD + `.d.ts`/`.d.cts`.
 - Optional React subpath (`debounce-throttle-lite/react`): `"use client";` directive, optional peer dependency `react >= 18.0.0`, React 18/19 StrictMode & SSR safe.
-- Requirements: Node.js >= 18.0.0 or modern browsers (Deno/Bun supported).
+- Requirements: Node.js >= 18.0.0 (CI: 18/20/22/24), Bun, Deno, or browsers with ES2020 (Chrome/Edge 80+, Firefox 74+, Safari 13.1+).
+- `debounce-throttle-lite/umd` is for `<script>`/CDN only (sets `window.DebounceThrottle`, no module exports); import the package root everywhere else.
 
 ## Core API (`debounce-throttle-lite`)
 
@@ -47,10 +48,11 @@ npm install debounce-throttle-lite
 - `rafThrottle(fn, options?)` -> `RafThrottledFunction<T>`
   - Throttles to `requestAnimationFrame` (`setTimeout(..., 16)` fallback in SSR/Node).
 - `rateLimit(fn, options)` -> `RateLimitedFunction<T>`
-  - Options: `{ limit: number; window: number; windowType?: 'sliding' | 'fixed' (default 'sliding'); onReject?: (...args) => void; signal?: AbortSignal }`
-  - Runs `fn` at most `limit` times per `window` ms; extra calls are rejected (return `undefined`, call `onReject`) — never queued or delayed. No timers.
-  - Members: `.remaining()`, `.msUntilNextSlot()`, `.reset()`, `.dispose()`, `[Symbol.dispose]`.
-- Choosing: `debounce` = run once after calls stop; `throttle` = run at most once per interval, keeping the latest call; `rateLimit` = hard quota, drop extras; `batchDebounce` = keep every item, process in groups.
+  - Options: `{ limit: number; window: number; windowType?: 'sliding' | 'fixed' (default 'sliding'); cost?: number | ((...args) => number) (default 1); onReject?: (...args) => void; signal?: AbortSignal }`
+  - Runs `fn` at most `limit` units (calls, or `cost` units such as LLM tokens) per `window` ms; extra calls are rejected (return `undefined`, call `onReject`) — never queued or delayed. No timers. Monotonic clock (`performance.now()`).
+  - `limit`/`window` must be > 0 (`Infinity` allowed) or a `TypeError` is thrown; a call costing more than `limit` is rejected immediately; a call that runs consumes its units even if it throws.
+  - Members: `.remaining()` (units), `.msUntilNextSlot(units?)` (`Infinity` = never fits / aborted), `.reset()`, `.dispose()`, `[Symbol.dispose]`.
+- Choosing: `debounce` = run once after calls stop; `throttle` = run at most once per interval, keeping the latest call (never sooner than `wait` after the previous run); `rateLimit` = hard quota, drop extras; `batchDebounce` = keep every item, process in groups.
 - All delays are clamped to `0..2147483647` ms; `NaN`/negative = `0`; `maxWait: Infinity` = no maximum.
 
 ## Retry & Observable State (`asyncDebounce`, `asyncThrottle`)
@@ -74,13 +76,14 @@ type AsyncExecutionState = {
 
 - `retry` is strictly `AbortSignal`-aware: never retries after supersede, `.cancel()`, external `signal` abort, or `.dispose()`, and clears pending retry timers immediately.
 - `getState()` returns a frozen, referentially stable snapshot (`Object.is(a, b)` is `true` until a field changes), safe for `useSyncExternalStore(fn.subscribe, fn.getState, fn.getState)`.
-- `onSuccess(result, ...args)` and `onError(error, ...args)` are skipped for aborted/cancelled calls. If either callback throws, the thrown error becomes the promise rejection (never an unhandled rejection).
+- `onSuccess(result, ...args)` and `onError(error, ...args)` are skipped for aborted/cancelled calls. In the async utilities (incl. `asyncBatchDebounce`), if either callback throws, the thrown error becomes the promise rejection. When `onError` returns normally, the rejection is marked handled: unawaited calls never raise `unhandledRejection`, awaiting callers still get the error. Without `onError`, `.catch()` unawaited calls yourself.
+- Sync `batchDebounce`: `fn` / `onSuccess` / `onError` run synchronously; a throw propagates to the caller (or from the timer).
 
 ## `onAbort` Semantics
 
 - `'reject'` (default): aborted/superseded/cancelled calls reject with an `AbortError` (pre-attaching a noop `.catch` so unawaited calls never crash Node/browsers with `UnhandledPromiseRejection`).
 - `'ignore'`: never rejects with an `AbortError`:
-  - `asyncDebounce` / `asyncThrottle`: superseded calls adopt the replacement call's promise; leading-cooldown calls adopt the active leading promise (or last result); dropped calls with no replacement (`.cancel()`, external `signal`, both edges disabled) resolve `undefined`.
+  - `asyncDebounce` / `asyncThrottle`: superseded calls adopt the replacement call's promise; leading-cooldown calls adopt the active leading promise (or last result); dropped calls with no replacement (`.cancel()`, external `signal`, both edges disabled) resolve `undefined` (not reflected in the `Promise<TResult>` type: check for it).
   - `asyncBatchDebounce`: cancelled/aborted calls resolve `undefined`.
 
 ## React Hooks (`debounce-throttle-lite/react`)
@@ -92,7 +95,7 @@ type AsyncExecutionState = {
 - `useDebouncedValue` / `useThrottledValue` options also accept `equalityFn?: (prev, next) => boolean` (default `Object.is`).
 - `useAsyncDebounce(fn, wait, options?) => UseAsyncDebounceResult<TArgs, TResult>` (callable `AsyncDebouncedFunction` + reactive `.state` driven by `useSyncExternalStore`)
 
-All hooks are React 18/19 StrictMode and SSR safe, keep inline callbacks from resetting timers or aborting in-flight work, and dispose/abort on unmount.
+All hooks are React 18/19 StrictMode and SSR safe, keep inline callbacks from resetting timers or aborting in-flight work, and dispose/abort on unmount. Callback hooks honour calls from the first commit on (including a child's mount effect, layout effects, ref callbacks); calls during server render or after unmount are ignored (`useAsyncDebounce` rejects with `AbortError`).
 
 ## Recipes
 
@@ -164,7 +167,53 @@ const runTool = rateLimit((name: string, input: unknown) => tools[name](input), 
 });
 ```
 
+### Cancel stale LLM requests (OpenAI / Anthropic SDKs, fetch)
+
+```ts
+import { asyncDebounce } from 'debounce-throttle-lite';
+
+// SDKs accept an AbortSignal in their request options; pass the one asyncDebounce gives you.
+const suggest = asyncDebounce(
+  (signal, draft: string) => client.messages.create({ model, max_tokens: 200, messages: [{ role: 'user', content: draft }] }, { signal }),
+  400,
+  { onError: (err) => console.error(err), onAbort: 'ignore' }
+);
+```
+
+### Tokens-per-minute budget
+
+```ts
+import { rateLimit } from 'debounce-throttle-lite';
+
+const complete = rateLimit(callModel, {
+  limit: 90_000,
+  window: 60_000,
+  cost: (prompt: string) => Math.ceil(prompt.length / 4)
+});
+const wait = complete.msUntilNextSlot(2_000); // 0 = now, Infinity = can never fit
+```
+
+### Render streamed tokens without re-rendering per token
+
+```tsx
+import { useThrottledValue } from 'debounce-throttle-lite/react';
+const visible = useThrottledValue(streamedText, 50); // or rafThrottle for canvas/DOM writes
+```
+
+### Agent / MCP tool server guards
+
+```ts
+import { keyedDebounce, rateLimit } from 'debounce-throttle-lite';
+
+const searchTool = rateLimit(runSearch, { limit: 20, window: 60_000 }); // per tool
+const saveSession = keyedDebounce(persist, 1000, { getKey: (s: { id: string }) => s.id, maxKeys: 1000 });
+```
+
 ## Important Gotchas
+
+- Async variants pass the `AbortSignal` as the FIRST argument: `asyncDebounce((signal, query) => ...)`, then call it as `search(query)`.
+- Import hooks only from `debounce-throttle-lite/react`, never from the root.
+- `throttle` is not a quota: use `rateLimit` when extra calls must not run at all.
 
 - `rateLimit` has no pending state (it never schedules anything), so it has no `pending`/`isPending`/`flush`/`cancel`; use `.remaining()` / `.reset()`.
 - `pending` is a boolean **property** on `debounce`, `throttle`, and `rafThrottle`, but a **method** on `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, and `keyedDebounce`. Prefer `.isPending()`, which is a method on every utility.

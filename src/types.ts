@@ -118,14 +118,17 @@ export interface AsyncDebounceOptions<TArgs extends unknown[] = any[], TResult =
    *   like the call that replaced it (resolves with its result, or rejects with its genuine error).
    *   A call ignored during a leading-only cooldown settles like the active leading call (or with
    *   the last result). Calls dropped with no replacement (`.cancel()`, external `signal` abort,
-   *   both edges disabled) resolve with `undefined`.
+   *   both edges disabled) resolve with `undefined`. That `undefined` is not reflected in the
+   *   `Promise<TResult>` return type, so check for it.
    */
   onAbort?: 'reject' | 'ignore';
   /** Callback invoked when an execution resolves successfully (not called for aborted calls) */
   onSuccess?: (result: TResult, ...args: TArgs) => void;
   /**
    * Callback invoked when an execution fails with a non-abort error (after retries are exhausted).
-   * If it throws, the thrown error becomes the promise rejection (never an unhandled rejection).
+   * The call's promise still rejects; when `onError` returns normally that rejection is marked as
+   * handled, so unawaited calls do not raise `unhandledRejection` (awaiting callers still get it).
+   * If it throws, the thrown error becomes the promise rejection.
    */
   onError?: (error: unknown, ...args: TArgs) => void;
   /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
@@ -171,7 +174,8 @@ export interface AsyncThrottleOptions<TArgs extends unknown[] = any[], TResult =
    *   like the call that replaced it (resolves with its result, or rejects with its genuine error).
    *   A call ignored during a leading-only cooldown settles like the active leading call (or with
    *   the last result). Calls dropped with no replacement (`.cancel()`, external `signal` abort,
-   *   both edges disabled) resolve with `undefined`.
+   *   both edges disabled) resolve with `undefined`. That `undefined` is not reflected in the
+   *   `Promise<TResult>` return type, so check for it.
    */
   onAbort?: 'reject' | 'ignore';
   /**
@@ -186,7 +190,9 @@ export interface AsyncThrottleOptions<TArgs extends unknown[] = any[], TResult =
   onSuccess?: (result: TResult, ...args: TArgs) => void;
   /**
    * Callback invoked when an execution fails with a non-abort error (after retries are exhausted).
-   * If it throws, the thrown error becomes the promise rejection (never an unhandled rejection).
+   * The call's promise still rejects; when `onError` returns normally that rejection is marked as
+   * handled, so unawaited calls do not raise `unhandledRejection` (awaiting callers still get it).
+   * If it throws, the thrown error becomes the promise rejection.
    */
   onError?: (error: unknown, ...args: TArgs) => void;
   /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
@@ -298,7 +304,11 @@ export interface BatchDebounceOptions<TItem = any, TResult = any> {
   signal?: AbortSignal;
   /** Callback invoked when a batch flushes successfully */
   onSuccess?: (result: TResult, items: TItem[]) => void;
-  /** Callback invoked when flushing a batch throws synchronously */
+  /**
+   * Callback invoked when `fn` throws synchronously (the flush then returns `undefined`). Runs
+   * synchronously: if it throws, the error propagates to the caller of the flush (or is thrown
+   * from the timer callback).
+   */
   onError?: (error: unknown, items: TItem[]) => void;
 }
 
@@ -342,8 +352,9 @@ export interface AsyncBatchDebounceOptions<TItem = any, TResult = any> {
   /** Callback invoked when a batch resolves successfully (not called for aborted batches) */
   onSuccess?: (result: TResult, items: TItem[]) => void;
   /**
-   * Callback invoked when a batch fails with a non-abort error. If it throws, the thrown
-   * error becomes the batch promise rejection (never an unhandled rejection).
+   * Callback invoked when a batch fails with a non-abort error. The batch promise still rejects;
+   * when `onError` returns normally that rejection is marked as handled (no `unhandledRejection`
+   * for unawaited calls). If it throws, the thrown error becomes the batch promise rejection.
    */
   onError?: (error: unknown, items: TItem[]) => void;
 }
@@ -405,7 +416,7 @@ export interface RateLimitedFunction<T extends (...args: any[]) => any> extends 
   /** Units still available in the current window (`Infinity` when unlimited; `0` once `signal` aborted) */
   remaining(): number;
   /**
-   * Milliseconds until a call costing `units` would be allowed (default: the numeric `cost`
+   * Whole milliseconds (rounded up) until a call costing `units` would be allowed (default: the numeric `cost`
    * option, else `1`): `0` = allowed now; `Infinity` when it can never fit (`units > limit`) or
    * the `signal` has aborted.
    */

@@ -19,7 +19,13 @@ Use `debounce-throttle-lite` whenever you need lightweight, zero-dependency rate
 | LLM token deltas / analytics / bulk writes | `batchDebounce` / `asyncBatchDebounce` | Collects `TItem[]` until `maxSize` or `wait`/`maxWait` ms |
 | Multi-entity debouncing (per user/doc ID) | `keyedDebounce(fn, wait, { getKey, maxKeys })` | Independent timers/results, auto-GC `Map`, LRU eviction flushes |
 | Hard quota: max N LLM/tool calls per window, drop extras | `rateLimit(fn, { limit, window, windowType, onReject })` | Rejects (never queues) beyond quota; `.remaining()`, `.msUntilNextSlot()` |
+| Tokens-per-minute / weighted budget | `rateLimit(fn, { limit, window, cost: (prompt) => tokens })` | Each call consumes `cost` units; `.msUntilNextSlot(units)` = when a call of that size fits |
 | React 18/19 value or callback or async search | `debounce-throttle-lite/react` (`useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce`) | `"use client";`, StrictMode/SSR safe, unmount cleanup; `equalityFn` for object values |
+
+## When NOT to use it
+
+- You need calls to wait in a queue (never dropped), priorities, or concurrency limits: use `p-throttle` or `@tanstack/pacer`.
+- You need cross-process / server-wide limits: use a store-backed limiter (e.g. Redis); this package is in-memory per instance.
 
 ## Core Patterns
 
@@ -103,5 +109,9 @@ export function FilterBox({ query }: { query: string }) {
 - **Listener leaks:** Call `.dispose()` (or `using x = ...`) when passing a long-lived `AbortSignal`. `.cancel()` keeps the abort listener attached for reuse.
 - **`asyncThrottle` default:** `abortPrevious` defaults to `true` (aborts previous in-flight call). Pass `abortPrevious: false` when every started call must finish.
 - **`throttle` vs `rateLimit`:** `throttle` keeps the latest call and runs it later; `rateLimit` drops calls over quota. Use `rateLimit` when extra calls must not happen at all.
-- **Throwing callbacks:** a throwing `onSuccess`/`onError` rejects that call's promise with the thrown error; it never becomes an unhandled rejection.
+- **Errors of unawaited async calls:** pass `onError` (marks the rejection handled; awaiting callers still get it) or `.catch()` the promise. A throwing `onSuccess`/`onError` rejects that call's promise with the thrown error. Sync `batchDebounce` callbacks throw synchronously instead.
+- **`onAbort: 'ignore'`:** dropped calls resolve `undefined` (outside the `Promise<TResult>` type); check for it.
+- **`rateLimit` options:** `limit`/`window` must be > 0 (a `TypeError` otherwise); a call whose `cost` exceeds `limit` is always rejected.
+- **Signal first:** async variants receive `(signal, ...args)`; callers pass only `...args`.
+- **UMD:** `debounce-throttle-lite/umd` is for `<script>` tags only (global `DebounceThrottle`).
 - **React subpath imports:** Import hooks from `debounce-throttle-lite/react`, never from the root entrypoint. The root entrypoint stays framework-agnostic and Server-Component safe.

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.7.x   | Yes       |
-| <= 1.6.x | No (upgrade to `1.7.x`) |
+| 1.8.x   | Yes       |
+| <= 1.7.x | No (upgrade to `1.8.x`) |
 
 ## Reporting a Vulnerability
 
@@ -29,4 +29,6 @@ Please include the affected version, runtime (Node/browser/Deno/Bun), reproducti
   - Bound `batchDebounce` / `asyncBatchDebounce` with `maxSize` and `maxWait` when ingesting untrusted event streams or LLM token bursts.
   - Configure `retry.delay` (exponential backoff) and `retry.shouldRetry` to avoid retry storms against downstream services.
   - Call `.dispose()` (or use `Symbol.dispose`) and pass `AbortSignal` to avoid retaining timers, event listeners, or large result references in memory.
-- **Abort safety:** Superseded or cancelled async promises pre-attach silent rejection handlers so fire-and-forget cancellations do not crash processes with `UnhandledPromiseRejection`, while genuine non-abort errors propagate normally.
+- **Abort safety:** Superseded or cancelled async promises pre-attach silent rejection handlers so fire-and-forget cancellations do not crash processes with `UnhandledPromiseRejection`. Genuine errors propagate normally; when your `onError` handles one (returns normally) the rejection is marked handled as well, so pass `onError` or `.catch()` unawaited calls.
+- **Quota integrity:** `rateLimit` measures windows with the monotonic `performance.now()` clock (system clock changes cannot lock or reset a quota), costs `O(1)` amortized per call even for very large limits, and rejects invalid options with a `TypeError` instead of silently allowing or blocking everything.
+- **Supply chain:** zero runtime dependencies; CI tests the exact built output on Node 18-24, Bun and Deno; an optional manual publish workflow uses npm provenance.

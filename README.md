@@ -6,9 +6,22 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/LICENSE)
 
-Zero-dependency TypeScript `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, `keyedDebounce`, `rafThrottle`, and `rateLimit` utilities (~5.5 KB min+gzip for the full UMD bundle; tree-shakeable ESM), plus optional zero-dep React 18/19 hooks (`debounce-throttle-lite/react`). Features race-condition `AbortController` cancellation, `AbortSignal`-aware retries, `useSyncExternalStore`-compatible observable state, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `llms.txt`.
+Zero-dependency TypeScript `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, `keyedDebounce`, `rafThrottle`, and `rateLimit` utilities (~6 KB min+gzip for the full UMD bundle; tree-shakeable ESM, e.g. `debounce` alone ≈ 0.7 KB), plus optional zero-dep React 18/19 hooks (`debounce-throttle-lite/react`). Features race-condition `AbortController` cancellation, `AbortSignal`-aware retries, `useSyncExternalStore`-compatible observable state, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `llms.txt`.
 
 **[Live Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)** · **[Full Guide →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md)** · **[llms.txt →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/llms.txt)** · **[Changelog →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/CHANGELOG.md)**
+
+## Which one do I need?
+
+| You want to… | Use |
+|---|---|
+| Run once after calls stop (search box, autosave, resize end) | `debounce` (`asyncDebounce` for fetch/LLM calls: aborts stale requests) |
+| Run at most once per interval, keeping the latest call (scroll, pointer, streaming UI) | `throttle` / `rafThrottle` (`asyncThrottle` for async work) |
+| Enforce a hard quota and **drop** extra calls (paid APIs, agent tool calls, tokens per minute) | `rateLimit` (with `cost` for weighted budgets) |
+| Keep every item but process them in groups (token deltas, analytics, bulk writes) | `batchDebounce` / `asyncBatchDebounce` |
+| Debounce independently per id (per document, per user) | `keyedDebounce` |
+| The same in React components | `debounce-throttle-lite/react` hooks |
+
+Need a queue that delays (never drops) work, priorities or concurrency limits? Use `p-throttle` or `@tanstack/pacer` instead; this package intentionally stays small.
 
 ## Install
 
@@ -36,6 +49,8 @@ const searchUsers = asyncDebounce(
     signal: controller.signal,
     retry: { retries: 2, delay: (attempt) => attempt * 150 },
     onSuccess: (data, query) => console.log('Loaded', query, data),
+    // With onError, failures of calls you do not await are handled (no unhandled rejection);
+    // awaiting callers still receive the error.
     onError: (err) => console.error('Search failed', err)
   }
 );
@@ -90,7 +105,7 @@ sendTokens(' world');
 
 ## Rate-Limiting LLM / Tool Calls
 
-`throttle` delays and coalesces calls; `rateLimit` **rejects** calls beyond a quota (no timers, no queue), which is what you want for client-side guards on paid APIs or agent tool calls.
+`throttle` delays and coalesces calls; `rateLimit` **rejects** calls beyond a quota (no timers, no queue), which is what you want for client-side guards on paid APIs or agent tool calls. Windows are measured with the monotonic `performance.now()` clock, so system clock changes cannot lock or reset the quota.
 
 ```ts
 import { rateLimit } from 'debounce-throttle-lite';
@@ -103,7 +118,17 @@ const callTool = rateLimit(runTool, {
 
 callTool('search'); // returns runTool's result, or undefined when rejected
 callTool.remaining(); // executions left in the current window
+
+// Weighted budget, e.g. LLM tokens per minute: each call consumes `cost` units.
+const complete = rateLimit(callModel, {
+  limit: 90_000,   // tokens...
+  window: 60_000,  // ...per minute
+  cost: (prompt: string) => Math.ceil(prompt.length / 4) // rough token estimate
+});
+complete.msUntilNextSlot(2_000); // ms until a 2 000-token call would fit (Infinity if it never can)
 ```
+
+`limit` and `window` must be positive numbers (`Infinity` allowed); invalid options throw a `TypeError`. A call that costs more than `limit` is rejected immediately. A call that runs consumes its units even if it throws. Once the `signal` aborts, `remaining()` is `0` and `msUntilNextSlot()` is `Infinity`.
 
 ## Optional React 18/19 Hooks (`debounce-throttle-lite/react`)
 
@@ -142,26 +167,31 @@ export function SearchBox() {
 }
 ```
 
+The callback hooks return a stable function. Calls are honoured from the first commit on, including from a child's mount effect, a layout effect or a ref callback; calls during server rendering or after unmount are ignored (`useAsyncDebounce` rejects them with an `AbortError`).
+
 `useDebouncedValue` / `useThrottledValue` accept `equalityFn` (default `Object.is`) for objects recreated on every render: `useDebouncedValue(filters, 300, { equalityFn: (a, b) => a.key === b.key })`.
 
 ## Comparison
 
-| Feature | `debounce-throttle-lite` | `@tanstack/pacer` | `es-toolkit` |
-|---|---|---|---|
-| Runtime dependencies | Zero | 2 (`@tanstack/store`, devtools client) | Zero |
-| Core bundle focus | Tiny dedicated package (~5.5 KB min+gzip UMD all-in) | Full rate-limiting/queueing suite | Broad general utility library |
-| Sync `debounce` / `throttle` + `AbortSignal` | Built-in | Built-in | Built-in |
-| Race-safe `asyncDebounce` / `asyncThrottle` (per-call `AbortController`) | Built-in | Built-in | — |
-| `AbortSignal`-aware retry + backoff | Built-in | Built-in | `retry` utility (separate) |
-| Rate limiting (fixed / sliding window) | `rateLimit` | Built-in (+ async, queueing) | — |
-| `useSyncExternalStore` state (`.getState()` / `.subscribe()`) | Built-in | Built-in (Store) | — |
-| `batchDebounce` / `asyncBatchDebounce` | Built-in | Batcher classes | — |
-| `keyedDebounce` (auto-GC `Map` + LRU flush) | Built-in | — | — |
-| `rafThrottle` (with SSR fallback) | Built-in | — | — |
-| React 18/19 hooks | Optional `./react` subpath | Separate `@tanstack/react-pacer` (+ many frameworks) | — |
-| Queueing, priority, persistence | — | Built-in | — |
-| Explicit Resource Management (`[Symbol.dispose]`) | Built-in (lib-safe conditional type) | — | — |
-| AI agent files (`llms.txt`, `AGENTS.md`, `SKILL.md`) | Built-in | — | — |
+| Feature | `debounce-throttle-lite` | `@tanstack/pacer` (beta) | `@tanstack/pacer-lite` | `es-toolkit` |
+|---|---|---|---|---|
+| Runtime dependencies | Zero | 2 (`@tanstack/store`, devtools client) | Zero | Zero |
+| Scope | Dedicated timing package (~6 KB min+gzip UMD all-in) | Full rate-limiting/queueing suite | Sync subset of Pacer for libraries | Broad general utility library |
+| Sync `debounce` / `throttle` + `AbortSignal` | Built-in | Built-in | Debounce/throttle (no `AbortSignal`) | Built-in |
+| `throttle` never fires sooner than `wait` (property-tested) | Yes | — | — | — |
+| Race-safe `asyncDebounce` / `asyncThrottle` (per-call `AbortController`) | Built-in | Built-in | — | — |
+| `AbortSignal`-aware retry + backoff | Built-in | Built-in | — | `retry` utility (separate) |
+| Rate limiting (fixed / sliding window) | `rateLimit` (+ weighted `cost`) | Built-in (+ async, queueing) | Built-in | — |
+| `useSyncExternalStore` state (`.getState()` / `.subscribe()`) | Built-in | Built-in (Store) | — | — |
+| `batchDebounce` / `asyncBatchDebounce` | Built-in | Batcher classes | Batcher | — |
+| `keyedDebounce` (auto-GC `Map` + LRU flush) | Built-in | — | — | — |
+| `rafThrottle` (with SSR fallback) | Built-in | — | — | — |
+| React 18/19 hooks | Optional `./react` subpath | Separate `@tanstack/react-pacer` (+ many frameworks) | — | — |
+| Queueing, priority, persistence | — | Built-in | Queuer | — |
+| Explicit Resource Management (`[Symbol.dispose]`) | Built-in (lib-safe conditional type) | — | — | — |
+| Agent docs shipped in the package (`llms.txt`, `AGENTS.md`, `SKILL.md`) | Built-in | Docs site `llms.txt` | — | — |
+
+Checked against the published packages in December 2026 (`@tanstack/pacer` 0.23, `@tanstack/pacer-lite` 0.3, `es-toolkit` 1.54). For a delaying queue with per-call weights, `p-throttle` is also a good fit.
 
 ## API Reference
 
@@ -175,13 +205,15 @@ export function SearchBox() {
 | `asyncBatchDebounce(fn, wait, opts?)` | `fn(signal, items: T[]) => Promise<R>` | Async burst batcher (`maxSize`, `maxWait`, `signal`, `onAbort`, `onSuccess`, `onError`, `.size()`) |
 | `keyedDebounce(fn, wait, opts)` | `opts: { getKey, maxKeys?, ...DebounceOptions }` | Per-key debounce with auto-GC `Map` & LRU eviction flush |
 | `rafThrottle(fn, opts?)` | `opts?: { signal? }` | Coalesces calls once per `requestAnimationFrame` (`setTimeout(..., 16)` SSR fallback) |
-| `rateLimit(fn, opts)` | `opts: { limit, window, windowType?, onReject?, signal? }` | Runs at most `limit` times per `window` ms and rejects the rest; `.remaining()`, `.msUntilNextSlot()`, `.reset()` |
+| `rateLimit(fn, opts)` | `opts: { limit, window, windowType?, cost?, onReject?, signal? }` | Runs at most `limit` units (calls, or `cost` units) per `window` ms and rejects the rest; `.remaining()`, `.msUntilNextSlot(units?)`, `.reset()` |
 | `debounce-throttle-lite/react` | `useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce` | Optional React 18/19 StrictMode & SSR-safe hooks (`"use client";`) |
 | `.pending` / `.pending(key?)` | `boolean` / `() => boolean` | Property on `debounce`/`throttle`/`rafThrottle`; method on async, batch & keyed variants |
 | `.isPending()` / `.isPending(key?)` | `() => boolean` | Method form available on every utility |
 | `.flush()` / `.cancel()` / `.dispose()` | Control & cleanup methods | Flush, cancel, or dispose timers + detach `AbortSignal` listeners (`[Symbol.dispose]`) |
 
 Delays are clamped to `0..2147483647` ms (the `setTimeout` limit; larger values would otherwise fire after ~1 ms), and `maxWait: Infinity` means "no maximum".
+
+`throttle` guarantees at least `wait` ms between two invocations (lodash's `throttle` can fire sooner right after a trailing call). With `onAbort: 'ignore'`, calls dropped with no replacement (`.cancel()`, an aborted `signal`) resolve with `undefined` even though the promise type is `Promise<TResult>`; check for it.
 
 ## CDN / UMD
 
@@ -190,7 +222,9 @@ Delays are clamped to `0..2147483647` ms (the `setTimeout` limit; larger values 
 <script>const { debounce, batchDebounce } = window.DebounceThrottle;</script>
 ```
 
-Bundlers can also import the UMD build via `debounce-throttle-lite/umd`.
+The UMD file (also exposed as `debounce-throttle-lite/umd`) is meant for `<script>` tags and CDNs only: it registers `window.DebounceThrottle` and has no module exports. In bundlers and Node.js, import from `debounce-throttle-lite`.
+
+Runs in browsers with ES2020 support (Chrome/Edge 80+, Firefox 74+, Safari 13.1+), Node.js 18+, Bun and Deno (all checked in CI).
 
 ## AI & Security Resources
 

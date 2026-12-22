@@ -2,6 +2,40 @@
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-22
+
+### Fixes
+- **React callback hooks no longer drop early calls** (`useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce`). Calls made from a child's mount effect, a layout effect or a ref callback ran before the hook's own effect had created the limiter, so they were silently ignored (`useAsyncDebounce` rejected them with "Component is not mounted"). The limiter is now created lazily on the first call (never on the server), adopted by the hook's effect, and still disposed synchronously on unmount; calls after unmount stay ignored. Under React StrictMode the simulated unmount cancels pending work and the re-run effects call again, as React intends.
+- **`onError` now prevents unhandled rejections for calls you do not await** (`asyncDebounce`, `asyncThrottle`, `asyncBatchDebounce`). The README's own fire-and-forget examples could terminate Node.js. When `onError` returns normally the call's rejection is marked handled; awaiting callers still receive the error. Without `onError`, or when `onError` throws, behaviour is unchanged.
+- **`rateLimit` uses a monotonic clock** (`performance.now()`, falling back to `Date.now()` with a rollback guard). Setting the system clock back used to block a sliding-window limiter for as long as the jump (e.g. one hour).
+- **`rateLimit` sliding window is O(1) amortized per call** (head index with periodic compaction). It copied the whole timestamp array on every call: 68.7 µs per call at `limit: 50_000`, now 0.05 µs.
+- **`rateLimit` after `signal` abort:** `remaining()` returns `0` and `msUntilNextSlot()` returns `Infinity` (they reported a full quota / "allowed now" while every call was rejected).
+- **Behaviour change (bug fix): `rateLimit` validates its options.** A missing, `0`, negative or `NaN` `limit` or `window`, an unknown `windowType`, or an invalid `cost` now throws a `TypeError` at creation. Previously a missing `limit` silently rejected every call and a missing `window` silently allowed everything. `limit: 0` as a kill switch is no longer accepted; use an aborted `signal` instead.
+- `msUntilNextSlot()` returns whole milliseconds (rounded up).
+
+### Features
+- **`rateLimit` `cost` option** (number, or function of the call's arguments; default `1`) for weighted budgets such as LLM tokens per minute. `remaining()` reports units; `msUntilNextSlot(units?)` tells when a call of that size fits. A call costing more than `limit` is rejected immediately and `msUntilNextSlot` reports `Infinity` for it.
+
+### Build & packaging
+- `dist/index.*` and `dist/react.*` now share one `dist/core.{js,cjs}` chunk, so importing both entry points no longer bundles two copies of the implementation (`dist/react.js`: 40 771 → 15 345 bytes raw). The UMD bundle stays self-contained.
+- The React subpath is linted with `eslint-plugin-react-hooks` (incl. React Compiler rules) and has no render-phase ref access.
+
+### Tests & CI
+- Real React 19 (and React 18 in CI) + Testing Library suite in happy-dom, incl. StrictMode and `react-dom/server`.
+- Seeded property tests: `throttle` never invokes sooner than `wait` after the previous invocation (a lodash difference, now documented); `rateLimit` sliding decisions match a naive reference implementation.
+- CI builds once on Node 22 (the build toolchain needs Node >= 20) and tests that exact output on Node 18, 20, 22 and 24 (unit tests, dist smoke, runtime-agnostic smoke, packed-tarball install), plus React 18, Bun and Deno jobs. Coverage thresholds enforced.
+- Dependabot (dev dependencies and actions, monthly, grouped) and a manual npm publish workflow with provenance (dry run by default).
+- Dev tooling: `@rollup/plugin-terser` 1.1 and overrides for `glob`/`minimatch`; `npm audit` reports 0 vulnerabilities (none of them ever affected the published package).
+
+### Docs & demo
+- README: "Which one do I need?" table, `rateLimit` `cost` / validation / monotonic clock, React early-call semantics, `onAbort: 'ignore'` `undefined` caveat, throttle timing guarantee, corrected UMD (`<script>` only) and browser support (ES2020: Chrome/Edge 80+, Firefox 74+, Safari 13.1+) statements, comparison table with `@tanstack/pacer-lite`.
+- GUIDE: replaced the React example that never ran under StrictMode with `useAsyncDebounce`; `onError` vs unawaited calls, sync `batchDebounce` error semantics, per-family `AbortSignal` lifecycle, token budget + wait-and-retry recipe.
+- `llms.txt`, `AGENTS.md`, `SKILL.md`, `SECURITY.md`: same updates plus LLM SDK cancellation, tokens-per-minute, streaming and agent/MCP tool recipes, "when not to use" guidance.
+- Demo: token-budget buttons in the quota lab, capped logs, 1.8.0 version strings, inline fallback `maxWait: Infinity` semantics.
+
+### Verification
+- Full UMD bundle: 20 438 bytes raw / 6 066 bytes `gzip -9` (was 19 256 / 5 625). Tree-shaken min+gzip: `debounce` 740 B, `throttle` 599 B, `rateLimit` 1 027 B (was 606 B), `asyncDebounce` 2 170 B.
+
 ## [1.7.0] - 2026-12-21
 
 ### Fixes

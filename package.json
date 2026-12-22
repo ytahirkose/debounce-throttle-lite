@@ -1,7 +1,7 @@
 {
   "name": "debounce-throttle-lite",
-  "version": "1.7.0",
-  "description": "Lightweight zero-dependency debounce, throttle, rateLimit, asyncDebounce, asyncThrottle, batchDebounce, keyedDebounce, rafThrottle, and optional React hooks with AbortSignal, retry, and observable state",
+  "version": "1.8.0",
+  "description": "Zero-dependency TypeScript debounce, throttle, rate limit and batching (sync + async with AbortSignal, retry, observable state) plus optional React 18/19 hooks.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -88,7 +88,15 @@
     "sliding-window",
     "llm",
     "ai-agents",
-    "abort-signal"
+    "abort-signal",
+    "lodash-alternative",
+    "abortcontroller",
+    "typeahead",
+    "streaming",
+    "token-budget",
+    "tokens-per-minute",
+    "react-19",
+    "react-hooks-debounce"
   ],
   "author": "Yasar Tahir Kose",
   "license": "MIT",

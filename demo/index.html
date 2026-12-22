@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>debounce-throttle-lite v1.7.0 — Live Timeline &amp; Async Race-Condition Lab</title>
+  <title>debounce-throttle-lite v1.8.0 — Live Timeline &amp; Async Race-Condition Lab</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -279,7 +279,7 @@
   <div class="container">
     <header>
       <div>
-        <h1>debounce-throttle-lite v1.7.0</h1>
+        <h1>debounce-throttle-lite v1.8.0</h1>
         <p class="subtitle">Interactive 3-lane execution timeline &amp; <code>asyncDebounce</code> race-condition cancellation lab</p>
       </div>
       <div class="badges">
@@ -415,12 +415,14 @@
     <section class="race-card" id="ratelimit-card">
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
         <div>
-          <h2 style="margin:0 0 4px; font-size:1.08rem;">LLM Tool-Call Quota Lab (<code>rateLimit</code>, new in 1.7.0)</h2>
-          <p class="subtitle" style="font-size:0.86rem;"><code>rateLimit(callTool, { limit: 3, window: 5000 })</code>: at most 3 calls per sliding 5 s window. Extra calls are <strong>rejected</strong>, not delayed (unlike <code>throttle</code>).</p>
+          <h2 style="margin:0 0 4px; font-size:1.08rem;">LLM Tool-Call &amp; Token Quota Lab (<code>rateLimit</code>, <code>cost</code> new in 1.8.0)</h2>
+          <p class="subtitle" style="font-size:0.86rem;"><code>rateLimit(callTool, { limit: 3, window: 5000 })</code>: at most 3 calls per sliding 5 s window. Extra calls are <strong>rejected</strong>, not delayed (unlike <code>throttle</code>). Token budget: <code>rateLimit(complete, { limit: 1000, window: 10000, cost: (tokens) =&gt; tokens })</code>.</p>
         </div>
         <div class="btn-row">
           <button id="btn-rl-call" class="primary">Call tool</button>
           <button id="btn-rl-burst">Agent burst (6 calls)</button>
+          <button id="btn-rl-tokens">Prompt (300 tokens)</button>
+          <button id="btn-rl-huge">Prompt (1500 tokens)</button>
           <button id="btn-rl-reset">reset()</button>
         </div>
       </div>
@@ -429,6 +431,7 @@
         <div class="stat"><div class="label">Rejected</div><div class="val" id="rl-rej" style="color: var(--throttle);">0</div></div>
         <div class="stat"><div class="label">remaining()</div><div class="val" id="rl-remaining">3</div></div>
         <div class="stat"><div class="label">msUntilNextSlot()</div><div class="val" id="rl-next" style="font-size:1.05rem;">0</div></div>
+        <div class="stat"><div class="label">Tokens left (of 1000 / 10 s)</div><div class="val" id="rl-tokens-left">1000</div></div>
       </div>
       <div class="log-box" id="rl-log" style="max-height: 120px;">
         <div class="log-item">Click "Agent burst" to see the quota enforced.</div>
@@ -447,7 +450,7 @@
       const candidates = [
         { label: './dist/index.js', path: './dist/index.js' },
         { label: '../dist/index.js', path: '../dist/index.js' },
-        { label: 'esm.sh/debounce-throttle-lite@1.7.0', path: 'https://esm.sh/debounce-throttle-lite@1.7.0' }
+        { label: 'esm.sh/debounce-throttle-lite@1.8.0', path: 'https://esm.sh/debounce-throttle-lite@1.8.0' }
       ];
       for (const c of candidates) {
         try {
@@ -469,11 +472,11 @@
         }
       }
 
-      // Simplified inline fallback (subset of debounce-throttle-lite 1.7.0 behaviour)
+      // Simplified inline fallback (subset of debounce-throttle-lite 1.8.0 behaviour)
       function fallbackDebounce(func, wait, options = {}) {
         const w = Number.isFinite(wait) ? Math.max(0, wait) : 0;
         const { leading = false, trailing = true, maxWait, signal } = options;
-        const maxing = maxWait !== undefined;
+        const maxing = maxWait !== undefined && maxWait !== Infinity; // Infinity = no maximum
         const mw = maxing ? Math.max(Number.isFinite(maxWait) ? maxWait : 0, w) : 0;
         let tid, lct, lit = 0, la, lt, res;
         const inv = (t) => { const a = la, c = lt; la = lt = undefined; lit = t; res = func.apply(c, a); return res; };
@@ -942,9 +945,10 @@
     // rateLimit quota lab (independent of the timeline script above).
     const card = document.getElementById('ratelimit-card');
     let rateLimit;
-    for (const path of ['./dist/index.js', '../dist/index.js', 'https://esm.sh/debounce-throttle-lite@1.7.0']) {
+    for (const path of ['./dist/index.js', '../dist/index.js', 'https://esm.sh/debounce-throttle-lite@1.8.0']) {
       try {
         const mod = await import(path);
+        // Needs the 1.8.0 rateLimit (cost option); older builds are skipped.
         if (typeof mod.rateLimit === 'function') { rateLimit = mod.rateLimit; break; }
       } catch {
         // Try next source
@@ -967,6 +971,7 @@
         item.textContent = text;
         if (color) item.style.color = color;
         logEl.prepend(item);
+        while (logEl.childElementCount > 50) logEl.lastElementChild.remove();
       };
       const callTool = rateLimit(
         (id) => {
@@ -978,7 +983,25 @@
           window: 5000,
           onReject: (id) => {
             rejected += 1;
-            log(`tool call #${id} rejected, retry in ${callTool.msUntilNextSlot()} ms`, 'var(--throttle)');
+            log(`tool call #${id} rejected, retry in ${Math.ceil(callTool.msUntilNextSlot())} ms`, 'var(--throttle)');
+          }
+        }
+      );
+      const tokensEl = document.getElementById('rl-tokens-left');
+      const complete = rateLimit(
+        (tokens) => log(`prompt of ${tokens} tokens sent`, 'var(--debounce)'),
+        {
+          limit: 1000,
+          window: 10000,
+          cost: (tokens) => tokens,
+          onReject: (tokens) => {
+            const wait = complete.msUntilNextSlot(tokens);
+            log(
+              Number.isFinite(wait)
+                ? `prompt of ${tokens} tokens rejected, fits in ${Math.ceil(wait)} ms`
+                : `prompt of ${tokens} tokens rejected: larger than the whole budget`,
+              'var(--throttle)'
+            );
           }
         }
       );
@@ -986,8 +1009,11 @@
         okEl.textContent = String(ok);
         rejEl.textContent = String(rejected);
         remEl.textContent = String(callTool.remaining());
-        nextEl.textContent = `${callTool.msUntilNextSlot()} ms`;
+        nextEl.textContent = `${Math.ceil(callTool.msUntilNextSlot())} ms`;
+        tokensEl.textContent = String(complete.remaining());
       };
+      document.getElementById('btn-rl-tokens').addEventListener('click', () => { complete(300); render(); });
+      document.getElementById('btn-rl-huge').addEventListener('click', () => { complete(1500); render(); });
       document.getElementById('btn-rl-call').addEventListener('click', () => { callTool(++n); render(); });
       document.getElementById('btn-rl-burst').addEventListener('click', () => {
         for (let i = 0; i < 6; i++) callTool(++n);
@@ -995,6 +1021,7 @@
       });
       document.getElementById('btn-rl-reset').addEventListener('click', () => {
         callTool.reset();
+        complete.reset();
         log('reset(): full quota available again');
         render();
       });

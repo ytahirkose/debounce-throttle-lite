@@ -156,14 +156,14 @@ export function rateLimit<T extends AnyFunction>(
     prune(now);
     if (used() + units <= limit) return 0;
     if (!sliding) {
-      return Math.max(0, (windowStart as number) + windowMs - now);
+      return Math.max(0, Math.ceil((windowStart as number) + windowMs - now));
     }
     // Walk the oldest executions until enough units expire.
     let freed = 0;
     for (let i = head; i < times.length; i++) {
       freed += costs[i];
       if (usedUnits - freed + units <= limit) {
-        return Math.max(0, times[i] + windowMs - now);
+        return Math.max(0, Math.ceil(times[i] + windowMs - now));
       }
     }
     return Infinity;
