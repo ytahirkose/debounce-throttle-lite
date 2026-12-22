@@ -17,6 +17,9 @@ import {
 } from '../react';
 
 const h = React.createElement;
+// Captured before fake timers are installed: lets Node's unhandled-rejection detection run.
+const realSetImmediate = setImmediate;
+const macrotask = () => new Promise((resolve) => realSetImmediate(resolve));
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -115,8 +118,10 @@ describe.each([false, true])('real React (StrictMode=%s)', (strict) => {
     view.unmount();
     expect(api.isPending()).toBe(false);
     // After the unmount is confirmed (next microtask), calls are ignored.
-    return Promise.resolve().then(() => {
+    return Promise.resolve().then(async () => {
       expect(api('after-unmount')).toBeUndefined();
+      // Queued for one microtask (an <Activity> could re-show the tree in this commit), then dropped.
+      await Promise.resolve();
       expect(api.isPending()).toBe(false);
       act(() => {
         jest.advanceTimersByTime(100);
@@ -262,6 +267,210 @@ describe.each([false, true])('real React (StrictMode=%s)', (strict) => {
       jest.advanceTimersByTime(40);
     });
     expect(seen).toBe('b');
+  });
+});
+
+describe.each([false, true])('queued calls while the effect is detached (StrictMode=%s)', (strict) => {
+  let unhandled: unknown[];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  beforeEach(() => {
+    unhandled = [];
+    process.on('unhandledRejection', onUnhandled);
+  });
+  afterEach(() => {
+    process.off('unhandledRejection', onUnhandled);
+  });
+
+  // A child that calls its parent's hook in an effect re-run by a parent option change:
+  // the parent's effect is detached at that moment, so the call is queued.
+  function CallOnChange({ fn, wait, then }: { fn: any; wait: number; then?: (fn: any) => void }) {
+    React.useEffect(() => {
+      fn(`w${wait}`);
+      then?.(fn);
+    }, [fn, wait]);
+    return null;
+  }
+
+  it('A: superseded replayed useAsyncDebounce calls never cause unhandled rejections', async () => {
+    let run: any;
+    const results: string[] = [];
+    function Parent({ wait }: { wait: number }) {
+      run = useAsyncDebounce(async (_signal: AbortSignal, q: string) => {
+        results.push(q);
+        return q;
+      }, wait);
+      return h(CallOnChange, { fn: run, wait });
+    }
+    const view = render(wrap(h(Parent, { wait: 20 }), strict));
+    view.rerender(wrap(h(Parent, { wait: 30 }), strict));
+    act(() => {
+      void run('user'); // supersedes the replayed call (fire-and-forget)
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+    await macrotask();
+    expect(results).toEqual(['user']);
+    expect(unhandled).toEqual([]);
+    view.unmount();
+    await macrotask();
+    expect(unhandled).toEqual([]);
+  });
+
+  it('B: a throwing callback during replay keeps the queue, the cleanup and reports the error', async () => {
+    const reported: string[] = [];
+    const original = globalThis.reportError;
+    globalThis.reportError = (e: Error) => reported.push(e.message);
+    try {
+      const ran: string[] = [];
+      let api: any;
+      function Parent({ wait }: { wait: number }) {
+        api = useThrottledCallback((x: string) => {
+          ran.push(x);
+          if (x === 'w20') throw new Error(`cb:${x}`);
+        }, wait);
+        return h(CallOnChange, { fn: api, wait, then: (fn: any) => fn('second') });
+      }
+      const view = render(wrap(h(Parent, { wait: 10 }), strict));
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      ran.length = 0;
+      reported.length = 0;
+      // Option change: both child calls are queued and replayed by the parent's effect.
+      view.rerender(wrap(h(Parent, { wait: 20 }), strict));
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      expect(ran).toEqual(['w20', 'second']);
+      expect(reported).toEqual(['cb:w20']);
+      view.unmount();
+      await Promise.resolve();
+      expect(api('after-unmount')).toBeUndefined();
+      await Promise.resolve();
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      expect(ran).toEqual(['w20', 'second']);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      globalThis.reportError = original;
+    }
+  });
+
+  it('C: cancel / flush / isPending / dispose see queued calls', async () => {
+    const ran: string[] = [];
+    const seen: Record<string, unknown> = {};
+    let mode: 'cancel' | 'flush' | 'dispose' = 'cancel';
+    function Parent({ wait }: { wait: number }) {
+      const api = useDebouncedCallback((x: string) => ran.push(x), wait);
+      return h(CallOnChange, {
+        fn: api,
+        wait,
+        then: (fn: any) => {
+          if (wait === 10) return;
+          seen[`pending-${mode}`] = fn.isPending();
+          if (mode === 'cancel') fn.cancel();
+          else if (mode === 'flush') fn.flush();
+          else fn.dispose();
+          seen[`after-${mode}`] = fn.isPending();
+          seen[`ran-${mode}`] = [...ran];
+        }
+      });
+    }
+    const view = render(wrap(h(Parent, { wait: 10 }), strict));
+    act(() => {
+      jest.advanceTimersByTime(50);
+    });
+    ran.length = 0;
+    view.rerender(wrap(h(Parent, { wait: 20 }), strict));
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(ran).toEqual([]);
+    expect(seen['pending-cancel']).toBe(true);
+    expect(seen['after-cancel']).toBe(false);
+
+    mode = 'flush';
+    view.rerender(wrap(h(Parent, { wait: 30 }), strict));
+    expect(seen['ran-flush']).toEqual(['w30']); // ran synchronously inside flush()
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(ran).toEqual(['w30']); // and not again later
+
+    mode = 'dispose';
+    view.rerender(wrap(h(Parent, { wait: 40 }), strict));
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(ran).toEqual(['w30']);
+    expect(seen['after-dispose']).toBe(false);
+    view.unmount();
+  });
+
+  it('C: useAsyncDebounce cancel() of a queued call rejects it without invoking fn', async () => {
+    const invoked: string[] = [];
+    const outcomes: string[] = [];
+    function Parent({ wait }: { wait: number }) {
+      const run = useAsyncDebounce(async (_signal: AbortSignal, q: string) => {
+        invoked.push(q);
+        return q;
+      }, wait);
+      React.useEffect(() => {
+        if (wait === 10) return;
+        run('queued').then(
+          (v: string) => outcomes.push(`ok:${v}`),
+          (e: Error) => outcomes.push(e.name)
+        );
+        run.cancel();
+      }, [run, wait]);
+      return null;
+    }
+    const view = render(wrap(h(Parent, { wait: 10 }), strict));
+    view.rerender(wrap(h(Parent, { wait: 20 }), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+    expect(invoked).toEqual([]);
+    expect(outcomes.every((o) => o === 'AbortError')).toBe(true);
+    expect(outcomes.length).toBeGreaterThan(0);
+    await macrotask();
+    expect(unhandled).toEqual([]);
+    view.unmount();
+  });
+
+  const Activity = React.Activity ?? React.unstable_Activity;
+  (Activity ? it : it.skip)('D: a child mount-effect call after <Activity> re-shows is honoured', async () => {
+    const outcomes: string[] = [];
+    function Child({ run }: { run: any }) {
+      React.useEffect(() => {
+        run('m').then(
+          (v: string) => outcomes.push(`ok:${v}`),
+          (e: Error) => outcomes.push(e.name)
+        );
+      }, [run]);
+      return null;
+    }
+    function Parent() {
+      const run = useAsyncDebounce(async (_signal: AbortSignal, q: string) => q, 0);
+      return h(Child, { run });
+    }
+    const view = render(wrap(h(Activity, { mode: 'visible' }, h(Parent)), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(10);
+    });
+    view.rerender(wrap(h(Activity, { mode: 'hidden' }, h(Parent)), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(10);
+    });
+    outcomes.length = 0;
+    view.rerender(wrap(h(Activity, { mode: 'visible' }, h(Parent)), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(10);
+    });
+    expect(outcomes).toContain('ok:m');
+    view.unmount();
   });
 });
 

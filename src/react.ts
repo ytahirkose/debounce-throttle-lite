@@ -24,7 +24,8 @@ import {
   attachDispose,
   createAbortError,
   createDeferred,
-  settleAbortedDeferred
+  settleAbortedDeferred,
+  toAbortError
 } from './utils';
 
 /**
@@ -169,17 +170,34 @@ export function useThrottledValue<T>(
 
 type LimiterLifecycle = 'pre-mount' | 'mounted' | 'detached' | 'unmounted';
 
+/** A call made while the hook's effect was not attached, waiting for it to (re-)attach. */
+interface QueuedCall<L> {
+  /** Replays the call on the (re-)attached limiter. */
+  run(limiter: L): void;
+  /** Drops the call (real unmount, `cancel()`, `dispose()`); async calls settle as aborted. */
+  abort(reason?: unknown): void;
+}
+
 interface LazyLimiter<L> {
   /** Returns the live limiter, creating it on first use when allowed (see `useLazyLimiter`). */
   get(): L | null;
   /** Returns the live limiter without creating one. */
   peek(): L | null;
   /**
-   * While the owning effect is detached (between its cleanup and either its re-run or a real
-   * unmount), queues `task` and returns `true`: it runs with the re-attached limiter, or with
-   * `null` once the unmount is confirmed. Returns `false` (nothing queued) otherwise.
+   * Queues `call` while the effect is detached or unmounted and returns `true`; it is replayed
+   * when the effect re-attaches in the same commit, or aborted once a microtask confirms the
+   * component is not mounted. Returns `false` (nothing queued) otherwise.
    */
-  defer(task: (limiter: L | null) => void): boolean;
+  enqueue(call: QueuedCall<L>): boolean;
+  /** Whether calls are queued. */
+  hasQueued(): boolean;
+  /** Aborts all queued calls. */
+  abortQueued(reason?: unknown): void;
+  /**
+   * Replays queued calls now (creating the limiter if needed) and returns the limiter, or `null`
+   * when nothing was queued. Rethrows the first error a replayed callback threw.
+   */
+  flushQueued(): L | null;
 }
 
 function depsEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -198,7 +216,8 @@ interface LimiterBox<L> {
   limiterDeps: readonly unknown[];
   lifecycle: LimiterLifecycle;
   detach: (() => void) | undefined;
-  deferred: Array<(limiter: L | null) => void>;
+  queue: Array<QueuedCall<L>>;
+  checkScheduled: boolean;
 }
 
 function boxOf<L>(ref: { current: LimiterBox<L> | null }): LimiterBox<L> {
@@ -211,7 +230,8 @@ function boxOf<L>(ref: { current: LimiterBox<L> | null }): LimiterBox<L> {
       limiterDeps: [],
       lifecycle: 'pre-mount',
       detach: undefined,
-      deferred: []
+      queue: [],
+      checkScheduled: false
     };
   }
   return ref.current;
@@ -228,18 +248,67 @@ function disposeBox<L extends { dispose(): void }>(box: LimiterBox<L>): void {
   limiter?.dispose();
 }
 
-function drainDeferred<L>(box: LimiterBox<L>, limiter: L | null): void {
-  const tasks = box.deferred;
-  box.deferred = [];
-  for (const task of tasks) task(limiter);
-}
-
 function installBox<L>(box: LimiterBox<L>, create: () => L): L {
   const limiter = create();
   box.limiter = limiter;
   box.limiterDeps = box.deps;
   box.detach = box.onAttach?.(limiter);
   return limiter;
+}
+
+function abortQueue<L>(box: LimiterBox<L>, reason?: unknown): void {
+  const queue = box.queue;
+  box.queue = [];
+  for (const call of queue) call.abort(reason);
+}
+
+/**
+ * Replays every queued call on `limiter`. A throwing callback does not stop the others; the
+ * first error is returned so the caller decides how to surface it.
+ */
+function replayQueue<L>(box: LimiterBox<L>, limiter: L): { error: unknown } | undefined {
+  let failure: { error: unknown } | undefined;
+  while (box.queue.length > 0) {
+    const queue = box.queue;
+    box.queue = [];
+    for (const call of queue) {
+      try {
+        call.run(limiter);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  }
+  return failure;
+}
+
+/** Rethrows outside the current call stack, like an uncaught error in a timer callback. */
+function reportAsync(error: unknown): void {
+  if (typeof reportError === 'function') {
+    reportError(error);
+  } else {
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  }
+}
+
+/**
+ * After the effect detached (or while unmounted), confirm on the next microtask whether the
+ * component is still not mounted; if so, dispose the limiter and abort queued calls.
+ * A promise microtask, not `queueMicrotask`, which fake-timer libraries replace.
+ */
+function scheduleUnmountCheck<L extends { dispose(): void }>(box: LimiterBox<L>): void {
+  if (box.checkScheduled) return;
+  box.checkScheduled = true;
+  void Promise.resolve().then(() => {
+    box.checkScheduled = false;
+    if (box.lifecycle === 'detached' || box.lifecycle === 'unmounted') {
+      box.lifecycle = 'unmounted';
+      disposeBox(box);
+      abortQueue(box);
+    }
+  });
 }
 
 /**
@@ -250,12 +319,13 @@ function installBox<L>(box: LimiterBox<L>, create: () => L): L {
  *   are not dropped. It is never created on the server (`typeof window === 'undefined'`).
  * - The effect adopts that instance (same deps) or creates a new one when `deps` change.
  * - Effect cleanup disposes the instance synchronously (unmount cancels pending work) and marks
- *   the box `detached`. Calls made while detached are queued (`defer`): React StrictMode's
- *   simulated unmount/remount and dependency changes re-run child effects before this effect, so
- *   those calls replay on the re-attached instance and no call made from an effect is lost. If
- *   the effect has not re-attached by the next microtask the unmount was real: queued calls are
- *   dropped (sync hooks) or settled as aborted (`useAsyncDebounce`), never invoked.
- * - After a real unmount, calls are ignored until the effect runs again (e.g. `<Activity>`).
+ *   the box `detached`. Calls made while detached or unmounted are queued: React re-runs child
+ *   effects before this effect (StrictMode's simulated remount, a dependency change, an
+ *   `<Activity>` becoming visible again), so those calls replay on the re-attached instance. If
+ *   the effect has not re-attached by the next microtask, the queued calls are dropped (sync
+ *   hooks) or settled as aborted (`useAsyncDebounce`), never invoked.
+ * - Replay errors never prevent the effect from registering its cleanup: every queued call runs
+ *   and the first error is rethrown asynchronously (`reportError`).
  */
 function useLazyLimiter<L extends { dispose(): void }>(
   create: () => L,
@@ -269,7 +339,7 @@ function useLazyLimiter<L extends { dispose(): void }>(
       const box = boxOf(boxRef);
       if (box.limiter) return box.limiter;
       // Only before the first mount effect (pre-mount) or while mounted; never on the server,
-      // never while detached (see `defer`) or after unmount, nor before options were published.
+      // never while detached/unmounted (see `enqueue`), nor before options were published.
       if (
         !box.create ||
         (box.lifecycle !== 'pre-mount' && box.lifecycle !== 'mounted') ||
@@ -280,11 +350,31 @@ function useLazyLimiter<L extends { dispose(): void }>(
       return installBox(box, box.create);
     },
     peek: () => boxOf(boxRef).limiter,
-    defer(task: (limiter: L | null) => void): boolean {
+    enqueue(call: QueuedCall<L>): boolean {
       const box = boxOf(boxRef);
-      if (box.lifecycle !== 'detached') return false;
-      box.deferred.push(task);
+      if (
+        !box.create ||
+        (box.lifecycle !== 'detached' && box.lifecycle !== 'unmounted') ||
+        typeof window === 'undefined'
+      ) {
+        return false;
+      }
+      box.queue.push(call);
+      scheduleUnmountCheck(box);
       return true;
+    },
+    hasQueued: () => boxOf(boxRef).queue.length > 0,
+    abortQueued(reason?: unknown): void {
+      abortQueue(boxOf(boxRef), reason);
+    },
+    flushQueued(): L | null {
+      const box = boxOf(boxRef);
+      if (box.queue.length === 0 || !box.create) return null;
+      // Installed now; the effect adopts it on re-attach, or the unmount check disposes it.
+      const limiter = box.limiter ?? installBox(box, box.create);
+      const failure = replayQueue(box, limiter);
+      if (failure) throw failure.error;
+      return limiter;
     }
   }));
 
@@ -303,23 +393,14 @@ function useLazyLimiter<L extends { dispose(): void }>(
       disposeBox(box);
       installBox(box, box.create as () => L);
     }
-    // Replay calls queued while detached (StrictMode re-run, dependency change).
-    drainDeferred(box, box.limiter);
+    // Replay calls queued while detached; errors are reported after the cleanup is registered.
+    const failure = replayQueue(box, box.limiter as L);
+    if (failure) reportAsync(failure.error);
     return () => {
       // Dispose synchronously (an unmount cancels pending work immediately, as before).
-      // Calls while `detached` are queued, because React StrictMode and dependency changes re-run
-      // child effects (which may call this limiter) before re-running this effect. If the effect
-      // has not re-attached by the next microtask, this was a real unmount: drop the queue.
       box.lifecycle = 'detached';
       disposeBox(box);
-      // A promise microtask (not `queueMicrotask`, which fake-timer libraries replace).
-      void Promise.resolve().then(() => {
-        if (box.lifecycle === 'detached') {
-          box.lifecycle = 'unmounted';
-          disposeBox(box);
-          drainDeferred(box, null);
-        }
-      });
+      scheduleUnmountCheck(box);
     };
     // `deps` are the limiter's timing options; callbacks are read through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -357,19 +438,26 @@ function useLimitedCallback<T extends AnyFunction>(
 
   if (!wrapperRef.current) {
     const cancel = (): void => {
+      limiter.abortQueued();
       limiter.peek()?.cancel();
     };
-    const flush = (): ReturnType<T> | undefined => limiter.peek()?.flush();
-    const isPending = (): boolean => limiter.peek()?.isPending() ?? false;
+    const flush = (): ReturnType<T> | undefined =>
+      (limiter.flushQueued() ?? limiter.peek())?.flush();
+    const isPending = (): boolean =>
+      limiter.hasQueued() || (limiter.peek()?.isPending() ?? false);
     const dispose = (): void => {
+      limiter.abortQueued();
       limiter.peek()?.dispose();
     };
     const wrapped = function (this: unknown, ...args: Parameters<T>): ReturnType<T> | undefined {
       const instance = limiter.get();
       if (instance) return instance.apply(this, args);
-      // Detached (StrictMode re-run / dependency change in progress): replay once re-attached.
-      limiter.defer((next) => {
-        next?.apply(this, args);
+      // Effect detached (StrictMode re-run, option change, Activity): replay once re-attached.
+      limiter.enqueue({
+        run: (next) => {
+          next.apply(this, args);
+        },
+        abort: () => undefined
       });
       return undefined;
     } as DebouncedThrottledFunction<T>;
@@ -574,14 +662,16 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
 
   if (!wrapperRef.current) {
     const cancel = (reason?: unknown): void => {
+      limiter.abortQueued(toAbortError(reason, 'Cancelled'));
       limiter.peek()?.cancel(reason);
     };
     const flush = (): Promise<TResult | undefined> => {
-      const instance = limiter.peek();
+      const instance = limiter.flushQueued() ?? limiter.peek();
       return instance ? instance.flush() : Promise.resolve(undefined);
     };
-    const pending = (): boolean => limiter.peek()?.pending() ?? false;
+    const pending = (): boolean => limiter.hasQueued() || (limiter.peek()?.pending() ?? false);
     const dispose = (): void => {
+      limiter.abortQueued(createAbortError('Disposed'));
       limiter.peek()?.dispose();
     };
 
@@ -589,27 +679,33 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
       const instance = limiter.get();
       if (instance) return instance.apply(this, args);
       const deferred = createDeferred<TResult>();
-      const settleUnmounted = (): void => {
+      const settleAborted = (reason?: unknown): void => {
+        // Pre-attaches a noop catch (handled abort), exactly like the core.
         settleAbortedDeferred(
           deferred,
-          createAbortError('Component is not mounted'),
+          toAbortError(reason, 'Component is not mounted'),
           onAbortRef.current ?? 'reject'
         );
       };
-      // Detached (StrictMode re-run / dependency change in progress): replay once re-attached,
-      // or settle as aborted when the unmount is confirmed.
-      const queued = limiter.defer((next) => {
-        if (next) {
+      // Effect detached (StrictMode re-run, option change, Activity): replay once re-attached,
+      // or settle as aborted when the component turns out not to be mounted.
+      const queued = limiter.enqueue({
+        run: (next) => {
           next.apply(this, args).then(deferred.resolve, (error: unknown) => {
-            // Mirror the core: with `onError`, a fire-and-forget rejection counts as handled.
-            if (onErrorRef.current) deferred.promise.catch(() => undefined);
+            // Mirror the core: aborts (superseded, cancelled, disposed) and errors reported to
+            // `onError` count as handled for callers that do not await.
+            if (
+              onErrorRef.current ||
+              (error instanceof Error && error.name === 'AbortError')
+            ) {
+              deferred.promise.catch(() => undefined);
+            }
             deferred.reject(error);
           });
-        } else {
-          settleUnmounted();
-        }
+        },
+        abort: settleAborted
       });
-      if (!queued) settleUnmounted();
+      if (!queued) settleAborted();
       return deferred.promise;
     } as UseAsyncDebounceResult<TArgs, TResult>;
 
