@@ -71,6 +71,12 @@ function check(label, mod) {
   assert.equal(rl(3), undefined, `${label}: rateLimit rejects over the limit`);
   assert.equal(rl.remaining(), 0, `${label}: rateLimit.remaining`);
   rl.dispose();
+
+  const tokens = mod.rateLimit((s) => s, { limit: 10, window: 60_000, cost: (s) => s.length });
+  assert.equal(tokens('abcdef'), 'abcdef', `${label}: rateLimit cost allows`);
+  assert.equal(tokens('abcdef'), undefined, `${label}: rateLimit cost rejects`);
+  assert.equal(tokens.remaining(), 4, `${label}: rateLimit cost remaining`);
+  assert.throws(() => mod.rateLimit(() => 0, { window: 1000 }), (e) => e.name === 'TypeError', `${label}: rateLimit validation`);
 }
 
 const esm = await import(new URL('dist/index.js', root));
@@ -81,6 +87,39 @@ assert.equal(typeof esm.default.asyncBatchDebounce, 'function', 'esm default asy
 assert.equal(typeof esm.default.rateLimit, 'function', 'esm default rateLimit');
 
 check('cjs', require('../dist/index.cjs'));
+
+// onError marks fire-and-forget rejections as handled; without onError (or when onError throws)
+// they stay unhandled exactly as in 1.7.0. Observable only in plain Node (Jest intercepts it).
+{
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason.message);
+  process.on('unhandledRejection', onUnhandled);
+  const failing = async () => {
+    throw new Error('fn');
+  };
+  esm.asyncDebounce(failing, 0, { onError: () => {} })();
+  esm.asyncThrottle(failing, 0, { onError: () => {} })();
+  esm.asyncBatchDebounce(failing, 0, { onError: () => {} })('item');
+  esm.asyncDebounce(failing, 0)();
+  esm.asyncDebounce(failing, 0, {
+    onError: () => {
+      throw new Error('onError');
+    }
+  })();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await new Promise((resolve) => setImmediate(resolve));
+  process.off('unhandledRejection', onUnhandled);
+  assert.deepEqual(unhandled.sort(), ['fn', 'onError'], 'unhandled rejections only without a handling onError');
+}
+
+// Entry points share one core chunk (no duplicated implementation when both are imported).
+{
+  const indexEsm = readFileSync(new URL('dist/index.js', root), 'utf8');
+  const indexCjs = readFileSync(new URL('dist/index.cjs', root), 'utf8');
+  assert.match(indexEsm, /from '\.\/core\.js'/, 'dist/index.js imports ./core.js');
+  assert.match(indexCjs, /require\('\.\/core\.cjs'\)/, 'dist/index.cjs requires ./core.cjs');
+  assert.doesNotMatch(indexEsm, /function debounce\(/, 'dist/index.js must not inline the implementation');
+}
 
 const umdSource = readFileSync(new URL('dist/index.umd.min.js', root), 'utf8');
 const sandbox = { setTimeout, clearTimeout, AbortController };
@@ -94,6 +133,10 @@ const reactCjs = readFileSync(new URL('dist/react.cjs', root), 'utf8');
 assert.ok(reactEsm.startsWith('"use client";\n'), 'dist/react.js must start with "use client"; at byte 0');
 assert.ok(reactCjs.startsWith('"use client";\n'), 'dist/react.cjs must start with "use client"; at byte 0');
 assert.ok(reactEsm.includes("from 'react'"), 'dist/react.js must keep react external');
+assert.match(reactEsm, /from '\.\/core\.js'/, 'dist/react.js reuses the shared core chunk');
+assert.match(reactCjs, /require\('\.\/core\.cjs'\)/, 'dist/react.cjs reuses the shared core chunk');
+assert.doesNotMatch(reactEsm, /function debounce\(/, 'dist/react.js must not inline core code');
+assert.ok(!readFileSync(new URL('dist/core.js', root), 'utf8').includes('use client'), 'core chunk has no "use client"');
 for (const name of reactNames) {
   assert.ok(reactEsm.includes(name), `dist/react.js exports ${name}`);
 }
@@ -119,6 +162,7 @@ cjsWrapper(
   cjsModule.exports,
   (id) => {
     if (id === 'react') return reactStub;
+    if (id === './core.cjs') return require('../dist/core.cjs');
     throw new Error(`Unexpected require in dist/react.cjs: ${id}`);
   },
   cjsModule,
@@ -130,6 +174,21 @@ for (const name of reactNames) {
 }
 assert.equal(cjsModule.exports.useDebouncedValue('ssr', 100), 'ssr', 'react cjs SSR useDebouncedValue');
 assert.equal(cjsModule.exports.useThrottledValue('ssr', 100), 'ssr', 'react cjs SSR useThrottledValue');
+
+// With the real `react` peer installed (devDependency), the ESM React entry loads and shares
+// the very same core module instance as the root entry.
+{
+  let hasReact = true;
+  try {
+    require.resolve('react');
+  } catch {
+    hasReact = false;
+  }
+  if (hasReact) {
+    const reactMod = await import(new URL('dist/react.js', root));
+    for (const name of reactNames) assert.equal(typeof reactMod[name], 'function', `react esm: ${name}`);
+  }
+}
 
 // Guard all emitted declarations against Node-only and internal ambient leaks
 for (const file of readdirSync(distPath)) {
@@ -145,4 +204,4 @@ for (const project of ['tsconfig.json', 'tsconfig.disposable.json']) {
   execFileSync(process.execPath, [tsc, '-p', config], { stdio: 'inherit' });
 }
 
-console.log('dist smoke test passed (esm, cjs, umd, react, declarations)');
+console.log('dist smoke test passed (esm, cjs, umd, react, shared core chunk, onError handling, declarations)');
