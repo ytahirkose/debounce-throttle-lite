@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react';
 import { asyncDebounce } from './asyncDebounce';
 import { debounce } from './debounce';
 import { throttle } from './throttle';
@@ -189,66 +196,84 @@ function depsEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
  *   creating a fresh instance that the re-run effect adopts, so no call made from an effect is lost.
  * - After a real unmount, calls are ignored until the effect runs again (e.g. `<Activity>`).
  */
+interface LimiterBox<L> {
+  create: (() => L) | undefined;
+  deps: readonly unknown[];
+  onAttach: ((limiter: L) => () => void) | undefined;
+  limiter: L | null;
+  limiterDeps: readonly unknown[];
+  lifecycle: LimiterLifecycle;
+  detach: (() => void) | undefined;
+}
+
+function boxOf<L>(ref: { current: LimiterBox<L> | null }): LimiterBox<L> {
+  if (ref.current == null) {
+    ref.current = {
+      create: undefined,
+      deps: [],
+      onAttach: undefined,
+      limiter: null,
+      limiterDeps: [],
+      lifecycle: 'pre-mount',
+      detach: undefined
+    };
+  }
+  return ref.current;
+}
+
+function disposeBox<L extends { dispose(): void }>(box: LimiterBox<L>): void {
+  const limiter = box.limiter;
+  box.limiter = null;
+  if (box.detach) {
+    const detach = box.detach;
+    box.detach = undefined;
+    detach();
+  }
+  limiter?.dispose();
+}
+
+function installBox<L>(box: LimiterBox<L>, create: () => L): L {
+  const limiter = create();
+  box.limiter = limiter;
+  box.limiterDeps = box.deps;
+  box.detach = box.onAttach?.(limiter);
+  return limiter;
+}
+
 function useLazyLimiter<L extends { dispose(): void }>(
   create: () => L,
   deps: readonly unknown[],
   onAttach?: (limiter: L) => () => void
 ): LazyLimiter<L> {
-  const createRef = useRef(create);
-  const depsRef = useRef(deps);
-  // Render-phase writes are idempotent (latest options); they are read only by `get()`.
-  createRef.current = create;
-  depsRef.current = deps;
+  // Mutable per-instance box; only read/written in effects and in the returned methods.
+  const boxRef = useRef<LimiterBox<L> | null>(null);
+  const [api] = useState<LazyLimiter<L>>(() => ({
+    get(): L | null {
+      const box = boxOf(boxRef);
+      if (box.limiter) return box.limiter;
+      // Not before the first commit published the options, not on the server, not after unmount.
+      if (!box.create || box.lifecycle === 'unmounted' || typeof window === 'undefined') {
+        return null;
+      }
+      return installBox(box, box.create);
+    },
+    peek: () => boxOf(boxRef).limiter
+  }));
 
-  const stateRef = useRef<{
-    limiter: L | null;
-    deps: readonly unknown[];
-    lifecycle: LimiterLifecycle;
-    detach: (() => void) | undefined;
-  }>({ limiter: null, deps: [], lifecycle: 'pre-mount', detach: undefined });
-  const apiRef = useRef<LazyLimiter<L> | null>(null);
-  const onAttachRef = useRef(onAttach);
-  onAttachRef.current = onAttach;
-
-  const dispose = (): void => {
-    const state = stateRef.current;
-    const limiter = state.limiter;
-    state.limiter = null;
-    if (state.detach) {
-      const detach = state.detach;
-      state.detach = undefined;
-      detach();
-    }
-    limiter?.dispose();
-  };
-
-  const install = (): L => {
-    const state = stateRef.current;
-    const limiter = createRef.current();
-    state.limiter = limiter;
-    state.deps = depsRef.current;
-    state.detach = onAttachRef.current?.(limiter);
-    return limiter;
-  };
-
-  if (!apiRef.current) {
-    apiRef.current = {
-      get(): L | null {
-        const state = stateRef.current;
-        if (state.limiter) return state.limiter;
-        if (state.lifecycle === 'unmounted' || typeof window === 'undefined') return null;
-        return install();
-      },
-      peek: () => stateRef.current.limiter
-    };
-  }
+  // Latest options, published before any layout/passive effect (incl. children's) can call `get()`.
+  useInsertionEffect(() => {
+    const box = boxOf(boxRef);
+    box.create = create;
+    box.deps = deps;
+    box.onAttach = onAttach;
+  });
 
   useEffect(() => {
-    const state = stateRef.current;
-    state.lifecycle = 'mounted';
-    if (!state.limiter || !depsEqual(state.deps, deps)) {
-      dispose();
-      install();
+    const box = boxOf(boxRef);
+    box.lifecycle = 'mounted';
+    if (!box.limiter || !depsEqual(box.limiterDeps, box.deps)) {
+      disposeBox(box);
+      installBox(box, box.create as () => L);
     }
     return () => {
       // Dispose synchronously (an unmount cancels pending work immediately, as before).
@@ -256,19 +281,21 @@ function useLazyLimiter<L extends { dispose(): void }>(
       // (which may call this limiter again) before re-running this effect. If the effect has not
       // re-attached by the next microtask, this was a real unmount: block further calls and
       // dispose anything created in between (e.g. by a call from a child's unmount cleanup).
-      state.lifecycle = 'detached';
-      dispose();
+      box.lifecycle = 'detached';
+      disposeBox(box);
       // A promise microtask (not `queueMicrotask`, which fake-timer libraries replace).
       void Promise.resolve().then(() => {
-        if (state.lifecycle === 'detached') {
-          state.lifecycle = 'unmounted';
-          dispose();
+        if (box.lifecycle === 'detached') {
+          box.lifecycle = 'unmounted';
+          disposeBox(box);
         }
       });
     };
+    // `deps` are the limiter's timing options; callbacks are read through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
-  return apiRef.current;
+  return api;
 }
 
 /**
@@ -500,7 +527,7 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
   const getState = useCallback((): AsyncExecutionState => {
     const instance = limiter.peek();
     return instance ? instance.getState() : INITIAL_ASYNC_STATE;
-  }, []);
+  }, [limiter]);
 
   const getServerSnapshot = useCallback((): AsyncExecutionState => INITIAL_ASYNC_STATE, []);
 

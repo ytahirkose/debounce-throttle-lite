@@ -8,6 +8,10 @@ declare module 'react' {
     effect: () => void | (() => void),
     deps?: readonly unknown[]
   ): void;
+  export function useInsertionEffect(
+    effect: () => void | (() => void),
+    deps?: readonly unknown[]
+  ): void;
   export function useRef<T>(initialValue: T): { current: T };
   export function useCallback<T extends (...args: any[]) => any>(
     callback: T,

@@ -145,6 +145,7 @@ for (const name of reactNames) {
 const reactStub = {
   useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
   useEffect: () => {},
+  useInsertionEffect: () => {},
   useRef: (init) => ({ current: init }),
   useCallback: (fn) => fn,
   useSyncExternalStore: (_sub, getSnap, getServerSnap) => (getServerSnap ? getServerSnap() : getSnap())

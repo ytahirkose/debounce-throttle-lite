@@ -58,6 +58,10 @@ const mockReact = {
     }
     return currentSlots[idx].value as T;
   },
+  // Insertion effects run before every other effect; the mock runs them during render.
+  useInsertionEffect(effect: () => void | (() => void)): void {
+    if (!ssrMode) effect();
+  },
   useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void {
     const idx = slotIndex++;
     if (ssrMode) return;
