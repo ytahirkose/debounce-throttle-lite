@@ -16,7 +16,7 @@ npm run build       # rollup -c && node scripts/fix-dts.mjs
 npm run test:dist   # node scripts/smoke-dist.mjs (ESM/CJS/UMD/React, shared core chunk, dts node16 fixtures)
 ```
 
-Extra checks (CI runs them on Node 18/20/22/24 against the Node 22 build, plus Bun and Deno):
+Extra checks (CI runs them on Node 18/20/22/24/26 against the Node 24 build, plus Bun and Deno):
 
 ```bash
 npm run test:runtime  # scripts/smoke-runtime.mjs: runtime-agnostic import of dist/index.js
@@ -27,6 +27,11 @@ Notes: the build toolchain (`@rollup/plugin-terser` 1.x) needs Node >= 20; the p
 supports Node >= 18. `src/__tests__/react.dom.test.ts` runs against real React (19 by default; CI
 also installs React 18) in happy-dom and is skipped on Node < 20. `src/__tests__/react.test.ts`
 uses a mock React.
+
+Releases go through `.github/workflows/publish.yml` (manual, dry run by default): npm trusted
+publishing (OIDC, npm >= 11.5.1 on Node 24) with a provenance attestation; an `NPM_TOKEN` secret is
+only a fallback until trusted publishing is configured on npmjs.com. CI installs with
+`npm ci --ignore-scripts` and every GitHub Action is pinned to a full commit SHA.
 
 To inspect what will be published:
 

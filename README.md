@@ -226,7 +226,7 @@ Delays are clamped to `0..2147483647` ms (the `setTimeout` limit; larger values 
 
 The UMD file (also exposed as `debounce-throttle-lite/umd`) is meant for `<script>` tags and CDNs only: it registers `window.DebounceThrottle` and has no module exports. In bundlers and Node.js, import from `debounce-throttle-lite`.
 
-Runs in browsers with ES2020 support (Chrome/Edge 80+, Firefox 74+, Safari 13.1+), Node.js 18+, Bun and Deno (all checked in CI).
+Runs in browsers with ES2020 support (Chrome/Edge 80+, Firefox 74+, Safari 13.1+), Node.js 18+, Bun and Deno (all checked in CI: Node 18, 20, 22, 24 and 26; 18 and 20 are end-of-life upstream and stay tested because `engines` declares `>=18`).
 
 ## AI & Security Resources
 

@@ -4,12 +4,14 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.8.x   | Yes       |
+| 1.8.x (latest: 1.8.1) | Yes |
 | <= 1.7.x | No (upgrade to `1.8.x`) |
+
+Only the latest `1.8.x` release receives fixes. Node.js support follows `engines` (`>=18`): CI tests Node 18, 20, 22, 24 and 26 (18 and 20 are end-of-life upstream; narrowing `engines` would only happen in a major release), plus Bun, Deno and evergreen browsers (ES2020).
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities privately using GitHub Security Advisories:
+Please report security vulnerabilities privately using GitHub private vulnerability reporting (Security Advisories):
 
 - https://github.com/ytahirkose/debounce-throttle-lite/security/advisories/new
 
@@ -31,4 +33,6 @@ Please include the affected version, runtime (Node/browser/Deno/Bun), reproducti
   - Call `.dispose()` (or use `Symbol.dispose`) and pass `AbortSignal` to avoid retaining timers, event listeners, or large result references in memory.
 - **Abort safety:** Superseded or cancelled async promises pre-attach silent rejection handlers so fire-and-forget cancellations do not crash processes with `UnhandledPromiseRejection`. Genuine errors propagate normally; when your `onError` handles one (returns normally) the rejection is marked handled as well, so pass `onError` or `.catch()` unawaited calls.
 - **Quota integrity:** `rateLimit` measures windows with the monotonic `performance.now()` clock (system clock changes cannot lock or reset a quota), costs `O(1)` amortized per call even for very large limits, and rejects invalid options with a `TypeError` instead of silently allowing or blocking everything.
-- **Supply chain:** zero runtime dependencies; CI tests the exact built output on Node 18-24, Bun and Deno; an optional manual publish workflow uses npm provenance.
+- **Quota integrity on clock rollback:** if the `Date.now()` fallback or a custom `now` goes backwards, sliding and fixed windows restart at the new time and keep the units already used (the fixed window reset its quota before 1.8.1).
+- **Listener isolation:** a throwing `.subscribe()` listener cannot strand a call or skip other listeners; its error is rethrown asynchronously (since 1.8.1).
+- **Supply chain:** zero runtime dependencies; CI tests the exact built output on Node 18, 20, 22, 24 and 26, Bun and Deno; every GitHub Action is pinned to a full commit SHA, workflows run with least-privilege tokens and `persist-credentials: false`, CI installs skip dependency install scripts, and Dependabot waits 7 days (30 for majors) before proposing a release. The release path is the manual `publish.yml` workflow with npm trusted publishing (OIDC), which attaches a provenance attestation; verify a release with `npm view debounce-throttle-lite@<version> dist.attestations` or `npm audit signatures`. 1.8.0 and earlier were published without provenance.

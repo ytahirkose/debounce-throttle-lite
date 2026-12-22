@@ -429,7 +429,8 @@ the timer.
   dependency. `[Symbol.dispose]` is typed only when your `lib` includes `esnext.disposable`, so the
   declarations also compile with e.g. `lib: ["es2020", "dom"]` and `skipLibCheck: false`.
 - **Runtimes:** browsers with ES2020 support (Chrome/Edge 80+, Firefox 74+, Safari 13.1+; the
-  build keeps `?.` and `??`), Node.js 18+ (CI tests 18, 20, 22 and 24 against the published build),
+  build keeps `?.` and `??`), Node.js 18+ (CI tests 18, 20, 22, 24 and 26 against the published build; 18 and 20 are end-of-life
+  upstream but stay tested because `engines` declares `>=18`),
   Bun and Deno (CI smoke tests).
 
 ---
