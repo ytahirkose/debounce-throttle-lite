@@ -148,6 +148,88 @@ describe.each([false, true])('real React (StrictMode=%s)', (strict) => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('ignores a leading-edge call made from a child unmount cleanup (#4)', async () => {
+    const saved: string[] = [];
+    function Child({ fn }: { fn: (x: string) => unknown }) {
+      React.useEffect(() => () => {
+        fn('from-cleanup');
+      }, [fn]);
+      return null;
+    }
+    function Parent() {
+      const save = useThrottledCallback((x: string) => saved.push(x), 50);
+      return h(Child, { fn: save });
+    }
+    const view = render(wrap(h(Parent), strict));
+    // StrictMode's simulated unmount runs the child cleanup once; that call is replayed on the
+    // re-attached limiter (the component is still mounted).
+    expect(saved).toEqual(strict ? ['from-cleanup'] : []);
+    view.unmount();
+    await Promise.resolve();
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(saved).toEqual(strict ? ['from-cleanup'] : []);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('useAsyncDebounce: a call from a child unmount cleanup is never invoked (#4)', async () => {
+    const invoked: string[] = [];
+    const outcomes: string[] = [];
+    function Child({ run }: { run: (q: string) => Promise<string> }) {
+      React.useEffect(() => () => {
+        run('cleanup').then(
+          (v) => outcomes.push(`ok:${v}`),
+          (e) => outcomes.push(e.name)
+        );
+      }, [run]);
+      return null;
+    }
+    function Parent() {
+      const run = useAsyncDebounce(async (_signal: AbortSignal, q: string) => {
+        invoked.push(q);
+        return q;
+      }, 0, { leading: true });
+      return h(Child, { run });
+    }
+    const view = render(wrap(h(Parent), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(10);
+    });
+    invoked.length = 0;
+    outcomes.length = 0;
+    view.unmount();
+    await act(async () => {
+      jest.advanceTimersByTime(10);
+    });
+    expect(invoked).toEqual([]);
+    expect(outcomes).toEqual(['AbortError']);
+  });
+
+  it('a child layout effect sees the latest callback on every commit (#5)', () => {
+    const calls: number[] = [];
+    function Child({ fn, n }: { fn: (n: number) => unknown; n: number }) {
+      React.useLayoutEffect(() => {
+        fn(n);
+      }, [fn, n]);
+      return null;
+    }
+    function Parent({ n }: { n: number }) {
+      // Each render's callback records its own render value, so a stale ref records the old one.
+      const throttled = useThrottledCallback(() => calls.push(n), 0);
+      return h(Child, { fn: throttled, n });
+    }
+    const view = render(wrap(h(Parent, { n: 1 }), strict));
+    act(() => {
+      jest.advanceTimersByTime(10);
+    });
+    view.rerender(wrap(h(Parent, { n: 2 }), strict));
+    act(() => {
+      jest.advanceTimersByTime(10);
+    });
+    expect(Array.from(new Set(calls))).toEqual([1, 2]);
+  });
+
   it('recreates the limiter when timing options change (old pending call is cancelled)', () => {
     const saved: string[] = [];
     let api: any;

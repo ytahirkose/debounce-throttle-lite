@@ -174,6 +174,12 @@ interface LazyLimiter<L> {
   get(): L | null;
   /** Returns the live limiter without creating one. */
   peek(): L | null;
+  /**
+   * While the owning effect is detached (between its cleanup and either its re-run or a real
+   * unmount), queues `task` and returns `true`: it runs with the re-attached limiter, or with
+   * `null` once the unmount is confirmed. Returns `false` (nothing queued) otherwise.
+   */
+  defer(task: (limiter: L | null) => void): boolean;
 }
 
 function depsEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -192,6 +198,7 @@ interface LimiterBox<L> {
   limiterDeps: readonly unknown[];
   lifecycle: LimiterLifecycle;
   detach: (() => void) | undefined;
+  deferred: Array<(limiter: L | null) => void>;
 }
 
 function boxOf<L>(ref: { current: LimiterBox<L> | null }): LimiterBox<L> {
@@ -203,7 +210,8 @@ function boxOf<L>(ref: { current: LimiterBox<L> | null }): LimiterBox<L> {
       limiter: null,
       limiterDeps: [],
       lifecycle: 'pre-mount',
-      detach: undefined
+      detach: undefined,
+      deferred: []
     };
   }
   return ref.current;
@@ -218,6 +226,12 @@ function disposeBox<L extends { dispose(): void }>(box: LimiterBox<L>): void {
     detach();
   }
   limiter?.dispose();
+}
+
+function drainDeferred<L>(box: LimiterBox<L>, limiter: L | null): void {
+  const tasks = box.deferred;
+  box.deferred = [];
+  for (const task of tasks) task(limiter);
 }
 
 function installBox<L>(box: LimiterBox<L>, create: () => L): L {
@@ -235,9 +249,12 @@ function installBox<L>(box: LimiterBox<L>, create: () => L): L {
  *   own effects run (e.g. from a child's mount effect, a layout effect or a ref callback)
  *   are not dropped. It is never created on the server (`typeof window === 'undefined'`).
  * - The effect adopts that instance (same deps) or creates a new one when `deps` change.
- * - Effect cleanup disposes the instance synchronously (unmount cancels pending work). Under
- *   React StrictMode's simulated unmount/remount, child effects re-run and call again, lazily
- *   creating a fresh instance that the re-run effect adopts, so no call made from an effect is lost.
+ * - Effect cleanup disposes the instance synchronously (unmount cancels pending work) and marks
+ *   the box `detached`. Calls made while detached are queued (`defer`): React StrictMode's
+ *   simulated unmount/remount and dependency changes re-run child effects before this effect, so
+ *   those calls replay on the re-attached instance and no call made from an effect is lost. If
+ *   the effect has not re-attached by the next microtask the unmount was real: queued calls are
+ *   dropped (sync hooks) or settled as aborted (`useAsyncDebounce`), never invoked.
  * - After a real unmount, calls are ignored until the effect runs again (e.g. `<Activity>`).
  */
 function useLazyLimiter<L extends { dispose(): void }>(
@@ -251,13 +268,24 @@ function useLazyLimiter<L extends { dispose(): void }>(
     get(): L | null {
       const box = boxOf(boxRef);
       if (box.limiter) return box.limiter;
-      // Not before the first commit published the options, not on the server, not after unmount.
-      if (!box.create || box.lifecycle === 'unmounted' || typeof window === 'undefined') {
+      // Only before the first mount effect (pre-mount) or while mounted; never on the server,
+      // never while detached (see `defer`) or after unmount, nor before options were published.
+      if (
+        !box.create ||
+        (box.lifecycle !== 'pre-mount' && box.lifecycle !== 'mounted') ||
+        typeof window === 'undefined'
+      ) {
         return null;
       }
       return installBox(box, box.create);
     },
-    peek: () => boxOf(boxRef).limiter
+    peek: () => boxOf(boxRef).limiter,
+    defer(task: (limiter: L | null) => void): boolean {
+      const box = boxOf(boxRef);
+      if (box.lifecycle !== 'detached') return false;
+      box.deferred.push(task);
+      return true;
+    }
   }));
 
   // Latest options, published before any layout/passive effect (incl. children's) can call `get()`.
@@ -275,12 +303,13 @@ function useLazyLimiter<L extends { dispose(): void }>(
       disposeBox(box);
       installBox(box, box.create as () => L);
     }
+    // Replay calls queued while detached (StrictMode re-run, dependency change).
+    drainDeferred(box, box.limiter);
     return () => {
       // Dispose synchronously (an unmount cancels pending work immediately, as before).
-      // `detached` still allows lazy re-creation, because React StrictMode re-runs child effects
-      // (which may call this limiter again) before re-running this effect. If the effect has not
-      // re-attached by the next microtask, this was a real unmount: block further calls and
-      // dispose anything created in between (e.g. by a call from a child's unmount cleanup).
+      // Calls while `detached` are queued, because React StrictMode and dependency changes re-run
+      // child effects (which may call this limiter) before re-running this effect. If the effect
+      // has not re-attached by the next microtask, this was a real unmount: drop the queue.
       box.lifecycle = 'detached';
       disposeBox(box);
       // A promise microtask (not `queueMicrotask`, which fake-timer libraries replace).
@@ -288,6 +317,7 @@ function useLazyLimiter<L extends { dispose(): void }>(
         if (box.lifecycle === 'detached') {
           box.lifecycle = 'unmounted';
           disposeBox(box);
+          drainDeferred(box, null);
         }
       });
     };
@@ -311,7 +341,9 @@ function useLimitedCallback<T extends AnyFunction>(
   const callbackRef = useRef<T>(callback);
   const wrapperRef = useRef<DebouncedThrottledFunction<T> | null>(null);
 
-  useEffect(() => {
+  // Insertion effects run before any layout/passive effect, so a child effect calling this
+  // hook in the same commit already sees the latest callback.
+  useInsertionEffect(() => {
     callbackRef.current = callback;
   });
 
@@ -333,7 +365,13 @@ function useLimitedCallback<T extends AnyFunction>(
       limiter.peek()?.dispose();
     };
     const wrapped = function (this: unknown, ...args: Parameters<T>): ReturnType<T> | undefined {
-      return limiter.get()?.apply(this, args);
+      const instance = limiter.get();
+      if (instance) return instance.apply(this, args);
+      // Detached (StrictMode re-run / dependency change in progress): replay once re-attached.
+      limiter.defer((next) => {
+        next?.apply(this, args);
+      });
+      return undefined;
     } as DebouncedThrottledFunction<T>;
 
     wrapped.cancel = cancel;
@@ -439,7 +477,8 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
   const listenersRef = useRef<Set<() => void>>(new Set());
   const wrapperRef = useRef<UseAsyncDebounceResult<TArgs, TResult> | null>(null);
 
-  useEffect(() => {
+  // Before any layout/passive effect (incl. children's) can call the wrapper in this commit.
+  useInsertionEffect(() => {
     fnRef.current = fn;
     onSuccessRef.current = onSuccess;
     onErrorRef.current = onError;
@@ -548,16 +587,30 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
 
     const wrapped = function (this: unknown, ...args: TArgs): Promise<TResult> {
       const instance = limiter.get();
-      if (!instance) {
-        const deferred = createDeferred<TResult>();
+      if (instance) return instance.apply(this, args);
+      const deferred = createDeferred<TResult>();
+      const settleUnmounted = (): void => {
         settleAbortedDeferred(
           deferred,
           createAbortError('Component is not mounted'),
           onAbortRef.current ?? 'reject'
         );
-        return deferred.promise;
-      }
-      return instance.apply(this, args);
+      };
+      // Detached (StrictMode re-run / dependency change in progress): replay once re-attached,
+      // or settle as aborted when the unmount is confirmed.
+      const queued = limiter.defer((next) => {
+        if (next) {
+          next.apply(this, args).then(deferred.resolve, (error: unknown) => {
+            // Mirror the core: with `onError`, a fire-and-forget rejection counts as handled.
+            if (onErrorRef.current) deferred.promise.catch(() => undefined);
+            deferred.reject(error);
+          });
+        } else {
+          settleUnmounted();
+        }
+      });
+      if (!queued) settleUnmounted();
+      return deferred.promise;
     } as UseAsyncDebounceResult<TArgs, TResult>;
 
     wrapped.cancel = cancel;
