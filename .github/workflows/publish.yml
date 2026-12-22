@@ -1,7 +1,12 @@
 name: Publish to npm (manual)
 
-# Manual only. Defaults to a dry run; uncheck "dry-run" to really publish with npm provenance.
-# Requires the NPM_TOKEN repository secret, or npm trusted publishing configured for this repo.
+# Manual only. Defaults to a dry run; uncheck "dry-run" to really publish.
+#
+# Release path: npm trusted publishing (OIDC). Configure it once on npmjs.com (package settings ->
+# Trusted publisher -> GitHub Actions: ytahirkose/debounce-throttle-lite, workflow publish.yml,
+# environment npm). No long-lived token is needed and npm attaches a provenance attestation.
+# Fallback only while trusted publishing is not configured: an NPM_TOKEN repository secret
+# (granular, publish-only, short expiry); delete it once trusted publishing works.
 on:
   workflow_dispatch:
     inputs:
@@ -12,24 +17,48 @@ on:
 
 permissions:
   contents: read
-  id-token: write # npm provenance (OIDC)
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Add required reviewers to this environment in the repository settings for a manual gate.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) + provenance
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22.x
+          persist-credentials: false
+      # Node 24 bundles npm 11 (trusted publishing needs npm >= 11.5.1 and Node >= 22.14).
+      # No dependency cache in the release job (cache poisoning).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
           registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
-      - run: npm ci
+          package-manager-cache: false
+      - name: Check npm version (>= 11.5.1 for trusted publishing)
+        run: |
+          npm --version
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error("npm >= 11.5.1 required"); process.exit(1); }' "$(npm --version)"
+      - run: npm ci --ignore-scripts
       - name: Verify (typecheck, lint, test, build, dist + runtime smoke)
         run: npm run prepublishOnly
       - run: npm run test:pack
       # Verified above; --ignore-scripts skips running prepublishOnly a second time.
       - name: Publish
-        run: npm publish --ignore-scripts --provenance --access public ${{ inputs.dry-run && '--dry-run' || '' }}
         env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          # Empty when the secret is not set; npm then authenticates with OIDC (trusted publishing).
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --ignore-scripts --provenance --access public --dry-run
+          else
+            npm publish --ignore-scripts --provenance --access public
+          fi

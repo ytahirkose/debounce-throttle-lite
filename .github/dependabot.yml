@@ -4,17 +4,26 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    # Only devDependencies exist (zero runtime dependencies); keep them in one grouped PR.
+    # Do not propose versions younger than this (reduces exposure to compromised releases).
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    # Only devDependencies exist (zero runtime dependencies).
     allow:
       - dependency-type: development
+    # Minor/patch updates in one grouped PR; majors arrive as separate PRs so one incompatible
+    # major (e.g. TypeScript 7 vs ts-jest) cannot block the safe updates.
     groups:
       dev-dependencies:
         dependency-type: development
+        update-types: [minor, patch]
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns: ['*']
