@@ -71,7 +71,10 @@ export interface DebouncedThrottledFunction<T extends (...args: any[]) => any> e
  * Retry configuration for `asyncDebounce` and `asyncThrottle`.
  */
 export interface RetryOptions {
-  /** Maximum number of retry attempts after the initial failed attempt */
+  /**
+   * Maximum number of retry attempts after the initial failed attempt (floored). `0`, negative,
+   * `NaN` and non-finite values (including `Infinity`) mean no retries.
+   */
   retries: number;
   /** Delay (ms) before retrying, or a function receiving the 1-based retry attempt number */
   delay?: number | ((attempt: number) => number);

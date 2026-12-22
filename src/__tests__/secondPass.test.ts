@@ -284,11 +284,14 @@ describe('rateLimit (1.8.0)', () => {
       sliding();
       fixed();
       jest.setSystemTime(1_000_000 - 3_600_000);
-      // The jump is noticed on the next check; the window then restarts from the new time.
+      // The jump is noticed on the next check; both windows restart from the new time and keep
+      // the units already used (1.8.1: the fixed window no longer resets on a rollback).
       expect(sliding.remaining()).toBe(0);
       fixed();
+      expect(fn).toHaveBeenCalledTimes(2);
       jest.advanceTimersByTime(1000);
       sliding();
+      fixed();
       expect(fn).toHaveBeenCalledTimes(4);
     } finally {
       Object.defineProperty(globalThis, 'performance', { value: realPerformance, configurable: true });

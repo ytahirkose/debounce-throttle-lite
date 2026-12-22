@@ -304,6 +304,13 @@ Every delay (`wait`, `maxWait`, retry `delay`) is clamped to `0..2147483647` ms.
 Node.js overflow larger `setTimeout` delays to ~1 ms, so before 1.7.0 a 30-day `wait` fired almost
 immediately. `NaN` and negative values mean `0`. `maxWait: Infinity` means "no maximum" (lodash
 semantics); before 1.7.0 it behaved like `maxWait: wait`.
+`retry` / `retry.retries` is floored; `0`, negative, `NaN` and non-finite values (including
+`Infinity`) mean no retries, so a retry storm cannot be configured by accident.
+
+A `.subscribe()` listener that throws does not break the call that changed the state nor the other
+listeners: its error is rethrown asynchronously (`reportError`, else from a `setTimeout`), like an
+error in an `EventTarget` listener (since 1.8.1; before, it was thrown into the caller and could
+leave the call running forever).
 
 ### `throttle` timing guarantee
 
@@ -317,7 +324,8 @@ right after a trailing call because it is built on `debounce` with `maxWait`.
 It creates no timers, so there is nothing pending to flush or cancel. Time is measured with the
 monotonic `performance.now()` (falling back to `Date.now()`), so changing the system clock cannot
 lock or reset the quota (pass `now: () => number` to use another clock, e.g. under fake timers that
-leave `performance` real). `limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window` should be a positive finite number of ms: a `window` `<= 0` or `Infinity` does not limit anything (1.7 behaviour; a one-time warning is logged when `process.env.NODE_ENV` is readable and not `"production"`, so production bundles and plain `<script>`/UMD use stay silent). A cost function is validated on every call, also with `limit: 0` or `Infinity`. `msUntilNextSlot()` is rounded up to whole milliseconds, so waiting that long with `setTimeout` never retries too early. An invalid `cost`/`windowType`/`now` throws a
+leave `performance` real); if the fallback or a custom clock goes backwards, the window restarts at
+the new time and keeps the units already used (sliding and, since 1.8.1, fixed). `limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window` should be a positive finite number of ms: a `window` `<= 0` or `Infinity` does not limit anything (1.7 behaviour; a one-time warning is logged when `process.env.NODE_ENV` is readable and not `"production"`, so production bundles and plain `<script>`/UMD use stay silent). A cost function is validated on every call, also with `limit: 0` or `Infinity`. `msUntilNextSlot()` is rounded up to whole milliseconds, so waiting that long with `setTimeout` never retries too early. An invalid `cost`/`windowType`/`now` throws a
 `TypeError` too. A call that runs consumes its units even if it throws; a zero-cost call always
 runs and is not recorded.
 

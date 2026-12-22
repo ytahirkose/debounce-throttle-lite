@@ -169,9 +169,15 @@ export function rateLimit<T extends AnyFunction>(
         costs = costs.slice(head);
         head = 0;
       }
-    } else if (windowStart !== undefined && (now - windowStart >= windowMs || now < windowStart)) {
-      windowStart = undefined;
-      windowUnits = 0;
+    } else if (windowStart !== undefined) {
+      if (now < windowStart) {
+        // Clock moved backwards: restart the window at `now`, keeping the units already used
+        // (as the sliding window does), so a rollback can never reset the quota.
+        windowStart = now;
+      } else if (now - windowStart >= windowMs) {
+        windowStart = undefined;
+        windowUnits = 0;
+      }
     }
   }
 

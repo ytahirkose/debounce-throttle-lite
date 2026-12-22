@@ -183,14 +183,32 @@ export function createAsyncStateStore(): AsyncStateStore {
 
       state = Object.freeze(next);
       if (listeners.size === 0) return;
+      // A throwing listener must neither throw into the caller (whose call would be lost) nor
+      // interrupt a state transition (leaving a call stuck as running); like EventTarget, the
+      // other listeners still run and the error is rethrown asynchronously.
       for (const listener of Array.from(listeners)) {
-        listener();
+        try {
+          listener();
+        } catch (error) {
+          reportAsync(error);
+        }
       }
     },
     clearListeners(): void {
       listeners.clear();
     }
   };
+}
+
+/** Rethrows outside the current call stack, like an uncaught error in a timer callback. */
+export function reportAsync(error: unknown): void {
+  if (typeof reportError === 'function') {
+    reportError(error);
+  } else {
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  }
 }
 
 /**

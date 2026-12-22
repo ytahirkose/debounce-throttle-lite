@@ -26,6 +26,7 @@ import {
   createDeferred,
   isRejectionHandled,
   markRejectionHandled,
+  reportAsync,
   settleAbortedDeferred,
   toAbortError
 } from './utils';
@@ -285,17 +286,6 @@ function replayQueue<L>(box: LimiterBox<L>, limiter: L): { error: unknown } | un
     }
   }
   return failure;
-}
-
-/** Rethrows outside the current call stack, like an uncaught error in a timer callback. */
-function reportAsync(error: unknown): void {
-  if (typeof reportError === 'function') {
-    reportError(error);
-  } else {
-    setTimeout(() => {
-      throw error;
-    }, 0);
-  }
 }
 
 /**
