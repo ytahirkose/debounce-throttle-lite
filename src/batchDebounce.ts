@@ -304,13 +304,22 @@ export function asyncBatchDebounce<TItem, TResult>(
           settleAborted(entry.deferred, toAbortError(controller.signal.reason, 'Aborted'));
           return;
         }
-        // A throwing `onError` must not escape as an unhandled rejection; like a throwing
-        // `onSuccess`, its error becomes the batch promise rejection.
+        // A throwing `onError` must not escape as an unhandled rejection / uncaught timer
+        // exception; like a throwing `onSuccess`, its error becomes the promise rejection.
+        // When `onError` handled the error (returned normally), the rejection is marked as
+        // handled so fire-and-forget calls do not crash Node.js; awaiting callers still reject.
         let rejection: unknown = err;
-        try {
-          onError?.(err, items);
-        } catch (cbErr) {
-          rejection = cbErr;
+        let handled = false;
+        if (onError) {
+          try {
+            onError(err, items);
+            handled = true;
+          } catch (cbErr) {
+            rejection = cbErr;
+          }
+        }
+        if (handled) {
+          entry.deferred.promise.catch(() => {});
         }
         entry.deferred.reject(rejection);
       }

@@ -372,15 +372,24 @@ export interface AsyncBatchDebouncedFunction<TItem, TResult> extends SymbolDispo
  * Options for `rateLimit`
  */
 export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
-  /** Maximum executions allowed per window (`Infinity` = unlimited; `0` rejects every call) */
+  /**
+   * Maximum units (executions, or `cost` units) allowed per window. Must be `> 0`;
+   * `Infinity` = unlimited. Missing, `0`, negative or `NaN` throws a `TypeError` (since 1.8.0).
+   */
   limit: number;
-  /** Window length in milliseconds */
+  /** Window length in milliseconds (`> 0`; `Infinity` = a lifetime quota). Invalid values throw a `TypeError`. */
   window: number;
   /**
-   * `'sliding'` (default): any `window`-ms span holds at most `limit` executions.
+   * `'sliding'` (default): any `window`-ms span holds at most `limit` units.
    * `'fixed'`: the count resets `window` ms after the first execution of each window.
    */
   windowType?: 'sliding' | 'fixed';
+  /**
+   * Units a call consumes (default `1`): a finite number `>= 0`, or a function of the call's
+   * arguments, e.g. estimated tokens for an LLM tokens-per-minute budget. A call whose cost
+   * exceeds `limit` is rejected immediately (it could never fit).
+   */
+  cost?: number | ((...args: TArgs) => number);
   /** Called with the call's arguments whenever a call is rejected */
   onReject?: (...args: TArgs) => void;
   /** Optional AbortSignal; once aborted, every call is rejected */
@@ -393,10 +402,14 @@ export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
 export interface RateLimitedFunction<T extends (...args: any[]) => any> extends SymbolDisposable {
   /** Runs `func` and returns its result, or returns `undefined` (and calls `onReject`) when over the limit */
   (...args: Parameters<T>): ReturnType<T> | undefined;
-  /** Executions still allowed in the current window (`Infinity` when unlimited) */
+  /** Units still available in the current window (`Infinity` when unlimited; `0` once `signal` aborted) */
   remaining(): number;
-  /** Milliseconds until the next call would be allowed (`0` = allowed now; `Infinity` when `limit` is `0`) */
-  msUntilNextSlot(): number;
+  /**
+   * Milliseconds until a call costing `units` would be allowed (default: the numeric `cost`
+   * option, else `1`): `0` = allowed now; `Infinity` when it can never fit (`units > limit`) or
+   * the `signal` has aborted.
+   */
+  msUntilNextSlot(units?: number): number;
   /** Forget all recorded executions (the quota is fully available again) */
   reset(): void;
   /** Reset and detach any external AbortSignal listener */

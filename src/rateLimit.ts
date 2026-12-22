@@ -1,22 +1,58 @@
 import type { AnyFunction, RateLimitedFunction, RateLimitOptions } from './types';
 import { attachDispose } from './utils';
 
+/** Compact the sliding-window queue once this many expired slots accumulated (and >= half). */
+const COMPACT_THRESHOLD = 1024;
+
 /**
- * Creates a rate-limited function that runs `func` at most `limit` times per `window` ms and
- * **rejects** (skips) calls beyond that, unlike `throttle`, which delays/coalesces them.
- * Calls are never queued and no timers are created, so there is nothing to clean up besides
- * an optional `signal` listener.
+ * Monotonic clock when available (`performance.now()`), so changing the system clock (NTP,
+ * manual changes) can neither lock the limiter nor reset it early. Falls back to `Date.now()`
+ * in runtimes without `performance`.
+ */
+function monotonicNow(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+function assertPositive(name: string, value: unknown): asserts value is number {
+  if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
+    throw new TypeError(
+      `rateLimit: \`${name}\` must be a positive number (or Infinity), received ${String(value)}`
+    );
+  }
+}
+
+function assertCost(value: unknown): asserts value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new TypeError(
+      `rateLimit: \`cost\` must be a finite number >= 0, received ${String(value)}`
+    );
+  }
+}
+
+/**
+ * Creates a rate-limited function that runs `func` at most `limit` times (or `limit` cost units)
+ * per `window` ms and **rejects** (skips) calls beyond that, unlike `throttle`, which
+ * delays/coalesces them. Calls are never queued and no timers are created, so there is nothing
+ * to clean up besides an optional `signal` listener.
  *
- * - `windowType: 'sliding'` (default): any `window`-ms span contains at most `limit` executions.
+ * - `windowType: 'sliding'` (default): any `window`-ms span contains at most `limit` units.
  * - `windowType: 'fixed'`: the counter resets `window` ms after the first execution of a window
  *   (bursts of up to `2 * limit` are possible across a window boundary).
+ * - `cost` (default `1`): units a call consumes, e.g. estimated LLM tokens for a tokens-per-minute
+ *   budget. A call whose cost exceeds `limit` can never run and is rejected immediately.
  *
- * A rejected call returns `undefined` and invokes `onReject(...args)`. Use `.remaining()` and
- * `.msUntilNextSlot()` to show quota in a UI or back off before retrying.
+ * A rejected call returns `undefined` and invokes `onReject(...args)`. A call that runs consumes
+ * its units even if `func` throws. Use `.remaining()` and `.msUntilNextSlot(units?)` to show quota
+ * in a UI or back off before retrying. Time is measured with `performance.now()` when available.
  *
  * @param func - The function to rate-limit
- * @param options - `limit` (max executions per window) and `window` (ms) are required
+ * @param options - `limit` (> 0, or `Infinity`) and `window` (ms, > 0) are required
  * @returns The rate-limited function
+ * @throws {TypeError} When `limit`/`window` are missing, non-positive or `NaN`, `cost` is negative
+ *   or not finite, or `windowType` is unknown. A `cost` function returning such a value makes that
+ *   call throw a `TypeError` (no units are consumed).
  *
  * @example
  * ```typescript
@@ -26,68 +62,117 @@ import { attachDispose } from './utils';
  *   window: 10_000,
  *   onReject: () => console.warn(`Rate limited, retry in ${callTool.msUntilNextSlot()} ms`)
  * });
+ *
+ * // Tokens-per-minute budget.
+ * const complete = rateLimit(callModel, {
+ *   limit: 90_000,
+ *   window: 60_000,
+ *   cost: (prompt: string) => Math.ceil(prompt.length / 4)
+ * });
  * ```
  */
 export function rateLimit<T extends AnyFunction>(
   func: T,
   options: RateLimitOptions<Parameters<T>>
 ): RateLimitedFunction<T> {
-  const { signal, onReject, windowType = 'sliding' } = options;
-  const limit =
-    options.limit === Infinity
-      ? Infinity
-      : Number.isFinite(options.limit)
-        ? Math.max(0, Math.floor(options.limit))
-        : 0;
-  const windowMs =
-    Number.isFinite(options.window) && options.window > 0 ? options.window : 0;
-  const sliding = windowType !== 'fixed';
+  if (typeof options !== 'object' || options === null) {
+    throw new TypeError('rateLimit: an options object `{ limit, window }` is required');
+  }
+  const { signal, onReject, windowType = 'sliding', cost = 1 } = options;
+  assertPositive('limit', options.limit);
+  assertPositive('window', options.window);
+  if (windowType !== 'sliding' && windowType !== 'fixed') {
+    throw new TypeError(
+      `rateLimit: \`windowType\` must be 'sliding' or 'fixed', received ${String(windowType)}`
+    );
+  }
+  if (typeof cost !== 'function') {
+    assertCost(cost);
+  }
+  const limit = options.limit;
+  const windowMs = options.window;
+  const sliding = windowType === 'sliding';
+  const unlimited = limit === Infinity;
 
-  // Sliding: start times of executions inside the current window (oldest first).
-  let timestamps: number[] = [];
-  // Fixed: start of the current window and executions counted in it.
+  // Sliding: start times and costs of executions inside the current window (oldest at `head`).
+  let times: number[] = [];
+  let costs: number[] = [];
+  let head = 0;
+  let usedUnits = 0;
+  // Fixed: start of the current window and units consumed in it.
   let windowStart: number | undefined;
-  let windowCount = 0;
+  let windowUnits = 0;
+
+  function resetSliding(): void {
+    times = [];
+    costs = [];
+    head = 0;
+    usedUnits = 0;
+  }
 
   function prune(now: number): void {
     if (sliding) {
-      let drop = 0;
-      while (drop < timestamps.length && now - timestamps[drop] >= windowMs) {
-        drop += 1;
+      // Clock moved backwards (only possible with the Date.now fallback): restart the window
+      // from `now`, keeping the units already used.
+      if (times.length > head && times[times.length - 1] > now) {
+        for (let i = head; i < times.length; i++) {
+          if (times[i] > now) times[i] = now;
+        }
       }
-      if (drop > 0) {
-        timestamps = timestamps.slice(drop);
+      while (head < times.length && now - times[head] >= windowMs) {
+        usedUnits -= costs[head];
+        head += 1;
+      }
+      if (head === times.length) {
+        if (head > 0) resetSliding();
+      } else if (head > COMPACT_THRESHOLD && head * 2 > times.length) {
+        times = times.slice(head);
+        costs = costs.slice(head);
+        head = 0;
       }
     } else if (windowStart !== undefined && (now - windowStart >= windowMs || now < windowStart)) {
       windowStart = undefined;
-      windowCount = 0;
+      windowUnits = 0;
     }
   }
 
   function used(): number {
-    return sliding ? timestamps.length : windowCount;
+    return sliding ? usedUnits : windowUnits;
   }
 
   function remaining(): number {
-    if (limit === Infinity) return Infinity;
-    prune(Date.now());
+    if (signal?.aborted) return 0;
+    if (unlimited) return Infinity;
+    prune(monotonicNow());
     return Math.max(0, limit - used());
   }
 
-  function msUntilNextSlot(): number {
-    if (limit === Infinity) return 0;
-    const now = Date.now();
+  function msUntilNextSlot(units: number = typeof cost === 'number' ? cost : 1): number {
+    assertCost(units);
+    if (signal?.aborted) return Infinity;
+    if (unlimited) return 0;
+    if (units > limit) return Infinity;
+    const now = monotonicNow();
     prune(now);
-    if (used() < limit) return 0;
-    if (limit === 0) return Infinity;
-    const start = sliding ? timestamps[0] : (windowStart as number);
-    return Math.max(0, start + windowMs - now);
+    if (used() + units <= limit) return 0;
+    if (!sliding) {
+      return Math.max(0, (windowStart as number) + windowMs - now);
+    }
+    // Walk the oldest executions until enough units expire.
+    let freed = 0;
+    for (let i = head; i < times.length; i++) {
+      freed += costs[i];
+      if (usedUnits - freed + units <= limit) {
+        return Math.max(0, times[i] + windowMs - now);
+      }
+    }
+    return Infinity;
   }
 
   function reset(): void {
-    timestamps = [];
+    resetSliding();
     windowStart = undefined;
-    windowCount = 0;
+    windowUnits = 0;
   }
 
   function dispose(): void {
@@ -102,22 +187,26 @@ export function rateLimit<T extends AnyFunction>(
   }
 
   function limited(this: unknown, ...args: Parameters<T>): ReturnType<T> | undefined {
-    if (signal?.aborted || limit <= 0) {
+    if (signal?.aborted) {
       onReject?.(...args);
       return undefined;
     }
-    if (limit !== Infinity) {
-      const now = Date.now();
+    if (!unlimited) {
+      const units = typeof cost === 'function' ? cost(...args) : cost;
+      assertCost(units);
+      const now = monotonicNow();
       prune(now);
-      if (used() >= limit) {
+      if (units > limit || used() + units > limit) {
         onReject?.(...args);
         return undefined;
       }
       if (sliding) {
-        timestamps.push(now);
+        times.push(now);
+        costs.push(units);
+        usedUnits += units;
       } else {
         if (windowStart === undefined) windowStart = now;
-        windowCount += 1;
+        windowUnits += units;
       }
     }
     return func.apply(this, args);
