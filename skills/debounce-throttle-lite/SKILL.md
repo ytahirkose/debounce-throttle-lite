@@ -111,7 +111,7 @@ export function FilterBox({ query }: { query: string }) {
 - **`throttle` vs `rateLimit`:** `throttle` keeps the latest call and runs it later; `rateLimit` drops calls over quota. Use `rateLimit` when extra calls must not happen at all.
 - **Errors of unawaited async calls:** pass `onError` (marks the rejection handled; awaiting callers still get it) or `.catch()` the promise. A throwing `onSuccess`/`onError` rejects that call's promise with the thrown error. Sync `batchDebounce` callbacks throw synchronously instead.
 - **`onAbort: 'ignore'`:** dropped calls resolve `undefined` (outside the `Promise<TResult>` type); check for it.
-- **`rateLimit` options:** `limit`/`window` must be > 0 (a `TypeError` otherwise); a call whose `cost` exceeds `limit` is always rejected.
+- **`rateLimit` options:** `limit`/`window` must be numbers (missing or `NaN` throws a `TypeError`); `limit: 0` rejects everything; `window <= 0` limits nothing; a call whose `cost` exceeds `limit` is always rejected. Under fake timers that do not fake `performance`, pass `now: () => Date.now()`.
 - **Signal first:** async variants receive `(signal, ...args)`; callers pass only `...args`.
 - **UMD:** `debounce-throttle-lite/umd` is for `<script>` tags only (global `DebounceThrottle`).
 - **React subpath imports:** Import hooks from `debounce-throttle-lite/react`, never from the root entrypoint. The root entrypoint stays framework-agnostic and Server-Component safe.

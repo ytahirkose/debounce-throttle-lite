@@ -77,6 +77,9 @@ function check(label, mod) {
   assert.equal(tokens('abcdef'), undefined, `${label}: rateLimit cost rejects`);
   assert.equal(tokens.remaining(), 4, `${label}: rateLimit cost remaining`);
   assert.throws(() => mod.rateLimit(() => 0, { window: 1000 }), (e) => e.name === 'TypeError', `${label}: rateLimit validation`);
+  const off = mod.rateLimit(() => 'ran', { limit: 0, window: 1000 });
+  assert.equal(off(), undefined, `${label}: rateLimit limit 0 rejects (1.7 semantics)`);
+  assert.equal(off.msUntilNextSlot(), Infinity, `${label}: rateLimit limit 0 never fits`);
 }
 
 const esm = await import(new URL('dist/index.js', root));

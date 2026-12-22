@@ -28,7 +28,8 @@ jobs:
       - name: Verify (typecheck, lint, test, build, dist + runtime smoke)
         run: npm run prepublishOnly
       - run: npm run test:pack
+      # Verified above; --ignore-scripts skips running prepublishOnly a second time.
       - name: Publish
-        run: npm publish --provenance --access public ${{ inputs.dry-run && '--dry-run' || '' }}
+        run: npm publish --ignore-scripts --provenance --access public ${{ inputs.dry-run && '--dry-run' || '' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

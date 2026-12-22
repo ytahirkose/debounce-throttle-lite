@@ -46,7 +46,7 @@ npm pack --dry-run --json --cache /tmp/npm-cache
 - `src/batchDebounce.ts` — `batchDebounce` & `asyncBatchDebounce`.
 - `src/keyedDebounce.ts` — Per-key `keyedDebounce` with `Map` auto-GC & LRU eviction flush.
 - `src/rafThrottle.ts` — `rafThrottle` with `setTimeout(..., 16)` fallback.
-- `src/rateLimit.ts` — `rateLimit` (sliding/fixed window, weighted `cost`, monotonic clock, O(1) amortized head-index queue, rejects over-quota calls, no timers, `TypeError` on invalid options).
+- `src/rateLimit.ts` — `rateLimit` (sliding/fixed window, weighted `cost`, monotonic clock, O(1) amortized head-index queue, rejects over-quota calls, no timers, `TypeError` only for non-number/`NaN` `limit`/`window` and invalid `cost`/`windowType`/`now`; `limit <= 0` rejects all and `window <= 0` limits nothing, as in 1.7).
 - `src/react.ts` — Optional `debounce-throttle-lite/react` hooks (`useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce`). Callback hooks use `useLazyLimiter`: limiter created lazily on first call (never on the server), options published in `useInsertionEffect`, disposed synchronously on cleanup. Linted with `eslint-plugin-react-hooks` (incl. React Compiler rules): no render-phase ref access.
 - `src/react-ambient.d.ts` — Internal ambient `declare module 'react'` shim so `tsc` builds without installing `@types/react`. Never emit or reference this file in `dist/`.
 - `rollup.config.js` — Code-split ESM/CJS builds: entries `dist/index.{js,cjs}` and `dist/react.{js,cjs}` share one `dist/core.{js,cjs}` chunk (`external: ['react']`); self-contained `dist/index.umd.min.js`.
@@ -65,4 +65,4 @@ npm pack --dry-run --json --cache /tmp/npm-cache
 8. **Timer delays go through `normalizeDelay()`** (clamps to `0..2147483647`); `maxWait: Infinity` means no maximum.
 9. **Async user callbacks (`onSuccess`, `onError`) must never produce unhandled rejections from inside the library**; a throwing callback's error becomes the call's rejection, and a rejection already handled by a normally-returning `onError` is marked handled. Sync `batchDebounce` callbacks throw synchronously by design.
 10. **`throttle` never invokes sooner than `wait` after the previous invocation** (property test in `src/__tests__/secondPass.test.ts`).
-11. **`rateLimit` uses `performance.now()`** (fallback `Date.now()`); keep it O(1) amortized per call.
+11. **`rateLimit` uses `performance.now()`** (fallback `Date.now()`, or the `now` option); keep it O(1) amortized per call and never record zero-cost calls.

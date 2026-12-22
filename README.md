@@ -128,7 +128,9 @@ const complete = rateLimit(callModel, {
 complete.msUntilNextSlot(2_000); // ms until a 2 000-token call would fit (Infinity if it never can)
 ```
 
-`limit` and `window` must be positive numbers (`Infinity` allowed); invalid options throw a `TypeError`. A call that costs more than `limit` is rejected immediately. A call that runs consumes its units even if it throws. Once the `signal` aborts, `remaining()` is `0` and `msUntilNextSlot()` is `Infinity`.
+`limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window: Infinity` is a lifetime quota; a `window` `<= 0` does not limit anything (1.7 behaviour; a one-time development warning is logged). An invalid `cost` or `windowType` also throws. A call that costs more than `limit` is rejected immediately. Zero-cost calls always run and are not recorded. A call that runs consumes its units even if it throws. Once the `signal` aborts, `remaining()` is `0` and `msUntilNextSlot()` is `Infinity`.
+
+**Fake timers:** `rateLimit` reads `performance.now()`, not `Date.now()`. Jest's modern fake timers fake both by default; if your fake-timer setup only fakes `Date`/`setTimeout` (check your Vitest or Sinon `toFake` list), either fake `performance` too or pass a clock: `rateLimit(fn, { limit, window, now: () => Date.now() })`.
 
 ## Optional React 18/19 Hooks (`debounce-throttle-lite/react`)
 
@@ -205,7 +207,7 @@ Checked against the published packages in December 2026 (`@tanstack/pacer` 0.23,
 | `asyncBatchDebounce(fn, wait, opts?)` | `fn(signal, items: T[]) => Promise<R>` | Async burst batcher (`maxSize`, `maxWait`, `signal`, `onAbort`, `onSuccess`, `onError`, `.size()`) |
 | `keyedDebounce(fn, wait, opts)` | `opts: { getKey, maxKeys?, ...DebounceOptions }` | Per-key debounce with auto-GC `Map` & LRU eviction flush |
 | `rafThrottle(fn, opts?)` | `opts?: { signal? }` | Coalesces calls once per `requestAnimationFrame` (`setTimeout(..., 16)` SSR fallback) |
-| `rateLimit(fn, opts)` | `opts: { limit, window, windowType?, cost?, onReject?, signal? }` | Runs at most `limit` units (calls, or `cost` units) per `window` ms and rejects the rest; `.remaining()`, `.msUntilNextSlot(units?)`, `.reset()` |
+| `rateLimit(fn, opts)` | `opts: { limit, window, windowType?, cost?, now?, onReject?, signal? }` | Runs at most `limit` units (calls, or `cost` units) per `window` ms and rejects the rest; `.remaining()`, `.msUntilNextSlot(units?)`, `.reset()` |
 | `debounce-throttle-lite/react` | `useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce` | Optional React 18/19 StrictMode & SSR-safe hooks (`"use client";`) |
 | `.pending` / `.pending(key?)` | `boolean` / `() => boolean` | Property on `debounce`/`throttle`/`rafThrottle`; method on async, batch & keyed variants |
 | `.isPending()` / `.isPending(key?)` | `() => boolean` | Method form available on every utility |

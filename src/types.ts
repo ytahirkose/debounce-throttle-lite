@@ -409,8 +409,8 @@ export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
   cost?: number | ((...args: TArgs) => number);
   /**
    * Clock in milliseconds (default: `performance.now()`, falling back to `Date.now()`). Pass it
-   * when tests use fake timers that do not fake `performance` (e.g. `now: () => Date.now()`
-   * with Jest/Vitest modern fake timers), or to drive the limiter from your own clock.
+   * when tests use fake timers that fake `Date` but not `performance` (e.g. `now: () => Date.now()`),
+   * or to drive the limiter from your own clock.
    */
   now?: () => number;
   /** Called with the call's arguments whenever a call is rejected */

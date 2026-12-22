@@ -316,8 +316,10 @@ right after a trailing call because it is built on `debounce` with `maxWait`.
 `throttle` keeps the latest call and runs it later; `rateLimit` **drops** calls over the quota.
 It creates no timers, so there is nothing pending to flush or cancel. Time is measured with the
 monotonic `performance.now()` (falling back to `Date.now()`), so changing the system clock cannot
-lock or reset the quota. `limit`/`window` must be positive numbers (`Infinity` allowed); anything
-else throws a `TypeError`. A call that runs consumes its units even if it throws.
+lock or reset the quota (pass `now: () => number` to use another clock, e.g. under fake timers that
+leave `performance` real). `limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window: Infinity` is a lifetime quota; a `window` `<= 0` does not limit anything (1.7 behaviour; a one-time development warning is logged). An invalid `cost`/`windowType`/`now` throws a
+`TypeError` too. A call that runs consumes its units even if it throws; a zero-cost call always
+runs and is not recorded.
 
 ```ts
 import { rateLimit } from 'debounce-throttle-lite';
@@ -348,13 +350,21 @@ const complete = rateLimit((prompt: string) => llm.complete(prompt), {
 // Wait-and-retry recipe (no internal queue): back off for the reported time, with a deadline.
 async function completeWithBackoff(prompt: string, signal = AbortSignal.timeout(120_000)) {
   for (;;) {
+    signal.throwIfAborted(); // respect the deadline before every attempt
     const result = complete(prompt);
     if (result !== undefined) return result;
     const wait = complete.msUntilNextSlot(Math.ceil(prompt.length / 4));
     if (!Number.isFinite(wait)) throw new Error('Prompt exceeds the per-minute token budget');
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, wait);
-      signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort); // no listener piles up per retry
+        resolve();
+      }, wait);
+      signal.addEventListener('abort', onAbort, { once: true });
     });
   }
 }
@@ -373,7 +383,14 @@ async function completeWithBackoff(prompt: string, signal = AbortSignal.timeout(
 Callback hooks return a stable function (safe in dependency arrays) that always calls the latest
 callback. Calls are honoured from the first commit on, including calls from a child's mount effect,
 a layout effect or a ref callback; calls during server rendering or after unmount are ignored
-(`useAsyncDebounce` rejects them with an `AbortError`). Changing a timing option (`wait`,
+(`useAsyncDebounce` rejects them with an `AbortError`). A call made while the hook's effect is
+between cleanup and re-run (React StrictMode's simulated remount, or a timing option change) is
+replayed on the new limiter; if the component really unmounted it is dropped, so e.g. a call from a
+child's unmount cleanup never runs. The latest callback is published in `useInsertionEffect`, so a
+child's layout or passive effect always calls the current one. Early calls (before the hook's own
+effect) need a browser-like global `window`; in non-DOM renderers or environments without it
+(React Native without a `window` shim, Ink, Web Workers, Deno without `window`) such calls are
+ignored like server-render calls, and calls from the first commit on work normally. Changing a timing option (`wait`,
 `leading`, …) recreates the limiter and cancels its pending call. `equalityFn` (default `Object.is`) stops objects recreated on every render from restarting
 the timer.
 
@@ -388,7 +405,7 @@ the timer.
 - **Browser UMD (minified):** `dist/index.umd.min.js` (`window.DebounceThrottle`), also exported as
   `debounce-throttle-lite/umd` (for `<script>`/CDN use only: it has no module exports, so bundlers
   and Node.js should import the package root) and served by unpkg / jsDelivr.
-  Full bundle ≈ 6 KB min+gzip (6066 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
+  Full bundle ≈ 6 KB min+gzip (6293 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
 - **TypeScript Declarations:** `dist/index.d.ts` (ESM) and `dist/index.d.cts` (CommonJS), with
   explicit file extensions so `moduleResolution: node16/nodenext` works; zero `@types/node`
   dependency. `[Symbol.dispose]` is typed only when your `lib` includes `esnext.disposable`, so the
