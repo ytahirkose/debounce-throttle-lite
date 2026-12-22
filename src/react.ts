@@ -184,18 +184,6 @@ function depsEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
   return true;
 }
 
-/**
- * Owns one limiter instance (debounce / throttle / asyncDebounce) for a hook.
- *
- * - The limiter is created lazily on the first call, so calls made before this component's
- *   own effects run (e.g. from a child's mount effect, a layout effect or a ref callback)
- *   are not dropped. It is never created on the server (`typeof window === 'undefined'`).
- * - The effect adopts that instance (same deps) or creates a new one when `deps` change.
- * - Effect cleanup disposes the instance synchronously (unmount cancels pending work). Under
- *   React StrictMode's simulated unmount/remount, child effects re-run and call again, lazily
- *   creating a fresh instance that the re-run effect adopts, so no call made from an effect is lost.
- * - After a real unmount, calls are ignored until the effect runs again (e.g. `<Activity>`).
- */
 interface LimiterBox<L> {
   create: (() => L) | undefined;
   deps: readonly unknown[];
@@ -240,6 +228,18 @@ function installBox<L>(box: LimiterBox<L>, create: () => L): L {
   return limiter;
 }
 
+/**
+ * Owns one limiter instance (debounce / throttle / asyncDebounce) for a hook.
+ *
+ * - The limiter is created lazily on the first call, so calls made before this component's
+ *   own effects run (e.g. from a child's mount effect, a layout effect or a ref callback)
+ *   are not dropped. It is never created on the server (`typeof window === 'undefined'`).
+ * - The effect adopts that instance (same deps) or creates a new one when `deps` change.
+ * - Effect cleanup disposes the instance synchronously (unmount cancels pending work). Under
+ *   React StrictMode's simulated unmount/remount, child effects re-run and call again, lazily
+ *   creating a fresh instance that the re-run effect adopts, so no call made from an effect is lost.
+ * - After a real unmount, calls are ignored until the effect runs again (e.g. `<Activity>`).
+ */
 function useLazyLimiter<L extends { dispose(): void }>(
   create: () => L,
   deps: readonly unknown[],
