@@ -258,3 +258,40 @@ describe('throttle never invokes sooner than `wait` after the previous invocatio
     }
   });
 });
+
+describe('maxWait reached while a timer is still pending (coverage of the in-burst invoke)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(0);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('debounce invokes immediately with the latest args and re-arms the timer', () => {
+    const { debounce } = jest.requireActual('../index') as typeof import('../index');
+    const fn = jest.fn((x: string) => x);
+    const d = debounce(fn, 100, { maxWait: 150 });
+    d('a');
+    // The clock jumps past maxWait before any timer callback ran (e.g. a busy event loop).
+    jest.setSystemTime(200);
+    expect(d('b')).toBe('b');
+    expect(fn).toHaveBeenCalledWith('b');
+    expect(d.isPending()).toBe(true);
+    jest.advanceTimersByTime(200);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keyedDebounce does the same per key', () => {
+    const { keyedDebounce } = jest.requireActual('../index') as typeof import('../index');
+    const fn = jest.fn((id: string, v: number) => `${id}:${v}`);
+    const d = keyedDebounce(fn, 100, { maxWait: 150, getKey: (id: string) => id });
+    d('k', 1);
+    jest.setSystemTime(200);
+    expect(d('k', 2)).toBe('k:2');
+    expect(d.isPending('k')).toBe(true);
+    jest.advanceTimersByTime(200);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(d.size).toBe(0);
+  });
+});

@@ -17,6 +17,10 @@ module.exports = {
     '!src/**/*.test.ts',
     '!src/**/*.spec.ts',
   ],
+  // Enforced when run with --coverage (the CI build job does).
+  coverageThreshold: {
+    global: { statements: 90, branches: 84, functions: 90, lines: 90 },
+  },
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov', 'html'],
 };
