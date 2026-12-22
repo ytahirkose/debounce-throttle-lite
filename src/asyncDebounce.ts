@@ -220,7 +220,7 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
         }
       }
       if (handled) {
-        markRejectionHandled(entry.deferred.promise, rejection);
+        markRejectionHandled(entry.deferred.promise);
       }
       entry.deferred.reject(rejection);
     };

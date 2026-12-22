@@ -421,6 +421,50 @@ describe.each([false, true])('queued calls while the effect is detached (StrictM
     view.unmount();
   });
 
+  it('A: primitive rejections and onError follow the core per call (registry keyed by promise)', async () => {
+    const spies: jest.SpyInstance[] = [];
+    let onErrorThrows = false;
+    function Parent({ wait }: { wait: number }) {
+      const run = useAsyncDebounce(
+        async () => {
+          throw 'prim';
+        },
+        wait,
+        {
+          onError: () => {
+            if (onErrorThrows) throw 'from-onError';
+          }
+        }
+      );
+      React.useEffect(() => {
+        if (wait === 10) return;
+        const p = run();
+        spies.push(jest.spyOn(p, 'catch'));
+        p.then(undefined, () => undefined);
+      }, [run, wait]);
+      return null;
+    }
+    const view = render(wrap(h(Parent, { wait: 10 }), strict));
+    view.rerender(wrap(h(Parent, { wait: 20 }), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+    await macrotask();
+    // onError returned normally for a primitive rejection: handled, like the core.
+    expect(spies.length).toBeGreaterThan(0);
+    expect(spies.every((spy) => spy.mock.calls.length === 1)).toBe(true);
+    spies.length = 0;
+    onErrorThrows = true;
+    view.rerender(wrap(h(Parent, { wait: 30 }), strict));
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+    await macrotask();
+    expect(spies.length).toBeGreaterThan(0);
+    expect(spies.every((spy) => spy.mock.calls.length === 0)).toBe(true);
+    view.unmount();
+  });
+
   it('C: cancel / flush / isPending / dispose see queued calls', async () => {
     const ran: string[] = [];
     const seen: Record<string, unknown> = {};
@@ -456,7 +500,10 @@ describe.each([false, true])('queued calls while the effect is detached (StrictM
 
     mode = 'flush';
     view.rerender(wrap(h(Parent, { wait: 30 }), strict));
-    expect(seen['ran-flush']).toEqual(['w30']); // ran synchronously inside flush()
+    // Detached: flush() is deferred to the re-attach in the same commit (never runs while the
+    // component may be gone), so the call ran by the end of the commit, before its `wait`.
+    expect(seen['ran-flush']).toEqual([]);
+    expect(ran).toEqual(['w30']);
     act(() => {
       jest.advanceTimersByTime(100);
     });
@@ -470,6 +517,73 @@ describe.each([false, true])('queued calls while the effect is detached (StrictM
     expect(ran).toEqual(['w30']);
     expect(seen['after-dispose']).toBe(false);
     view.unmount();
+  });
+
+  it('C: fn(x); fn.flush() after a real unmount never runs (sync + async)', async () => {
+    const ran: string[] = [];
+    let d: any;
+    let t: any;
+    let a: any;
+    function Parent() {
+      d = useDebouncedCallback((x: string) => ran.push(`d:${x}`), 50);
+      t = useThrottledCallback((x: string) => ran.push(`t:${x}`), 50);
+      a = useAsyncDebounce(async (_s: AbortSignal, x: string) => {
+        ran.push(`a:${x}`);
+        return x;
+      }, 50);
+      return null;
+    }
+    const view = render(wrap(h(Parent), strict));
+    view.unmount();
+    await Promise.resolve();
+    // Right after unmount (unmount check pending) and long after it.
+    for (const tick of [0, 1]) {
+      if (tick) await macrotask();
+      d('late');
+      d.flush();
+      t('late');
+      t.flush();
+      const outcome = a('late').then(
+        () => 'ok',
+        (e: Error) => e.name
+      );
+      void a.flush();
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      await macrotask();
+      expect(await outcome).toBe('AbortError');
+    }
+    expect(ran).toEqual([]);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('C: save(x); save.flush() in a child cleanup does not save after a real unmount', async () => {
+    const saved: string[] = [];
+    function Child({ save }: { save: any }) {
+      React.useEffect(
+        () => () => {
+          save('bye');
+          save.flush();
+        },
+        [save]
+      );
+      return null;
+    }
+    function Parent() {
+      const save = useDebouncedCallback((x: string) => saved.push(x), 50);
+      return h(Child, { save });
+    }
+    const view = render(wrap(h(Parent), strict));
+    // Development only: StrictMode's simulated unmount replays (and flushes) the cleanup call.
+    expect(saved).toEqual(strict ? ['bye'] : []);
+    view.unmount();
+    await Promise.resolve();
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(saved).toEqual(strict ? ['bye'] : []);
+    expect(jest.getTimerCount()).toBe(0);
   });
 
   it('C: useAsyncDebounce cancel() of a queued call rejects it without invoking fn', async () => {

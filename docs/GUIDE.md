@@ -391,7 +391,9 @@ call is dropped (`useAsyncDebounce` settles it as aborted, without unhandled rej
 call from a child's unmount cleanup never runs. In development, StrictMode's simulated unmount runs
 child cleanups once, so a "save on unmount" call from a child cleanup is replayed once there;
 production never does this. Queued calls count for `isPending()`/`pending()`; `cancel()` and
-`dispose()` drop them (async ones reject with `AbortError`), and `flush()` runs them immediately. If
+`dispose()` drop them (async ones reject with `AbortError`), and `flush()` flushes them right after
+they replay on re-attach (in the same commit), or not at all if the component is gone, so
+`save(x); save.flush()` in a child's unmount cleanup never saves after a real unmount. If
 a replayed callback throws, the other queued calls still run, the hook stays intact, and the first
 error is rethrown asynchronously via `reportError` (or a `setTimeout`), like an error thrown from a
 debounce timer. The latest callback is published in `useInsertionEffect`, so a
@@ -413,7 +415,7 @@ the timer.
 - **Browser UMD (minified):** `dist/index.umd.min.js` (`window.DebounceThrottle`), also exported as
   `debounce-throttle-lite/umd` (for `<script>`/CDN use only: it has no module exports, so bundlers
   and Node.js should import the package root) and served by unpkg / jsDelivr.
-  Full bundle ≈ 6 KB min+gzip (6300 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
+  Full bundle ≈ 6 KB min+gzip (6360 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
 - **TypeScript Declarations:** `dist/index.d.ts` (ESM) and `dist/index.d.cts` (CommonJS), with
   explicit file extensions so `moduleResolution: node16/nodenext` works; zero `@types/node`
   dependency. `[Symbol.dispose]` is typed only when your `lib` includes `esnext.disposable`, so the

@@ -196,10 +196,10 @@ interface LazyLimiter<L> {
   /** Aborts all queued calls. */
   abortQueued(reason?: unknown): void;
   /**
-   * Replays queued calls now (creating the limiter if needed) and returns the limiter, or `null`
-   * when nothing was queued. Rethrows the first error a replayed callback threw.
+   * With queued calls: requests a flush right after they are replayed on re-attach (dropped with
+   * them if the component turns out to be gone) and returns `true`. Otherwise returns `false`.
    */
-  flushQueued(): L | null;
+  flushQueued(): boolean;
 }
 
 function depsEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -220,6 +220,7 @@ interface LimiterBox<L> {
   detach: (() => void) | undefined;
   queue: Array<QueuedCall<L>>;
   checkScheduled: boolean;
+  flushOnAttach: boolean;
 }
 
 function boxOf<L>(ref: { current: LimiterBox<L> | null }): LimiterBox<L> {
@@ -233,7 +234,8 @@ function boxOf<L>(ref: { current: LimiterBox<L> | null }): LimiterBox<L> {
       lifecycle: 'pre-mount',
       detach: undefined,
       queue: [],
-      checkScheduled: false
+      checkScheduled: false,
+      flushOnAttach: false
     };
   }
   return ref.current;
@@ -261,6 +263,7 @@ function installBox<L>(box: LimiterBox<L>, create: () => L): L {
 function abortQueue<L>(box: LimiterBox<L>, reason?: unknown): void {
   const queue = box.queue;
   box.queue = [];
+  box.flushOnAttach = false;
   for (const call of queue) call.abort(reason);
 }
 
@@ -329,7 +332,7 @@ function scheduleUnmountCheck<L extends { dispose(): void }>(box: LimiterBox<L>)
  * - Replay errors never prevent the effect from registering its cleanup: every queued call runs
  *   and the first error is rethrown asynchronously (`reportError`).
  */
-function useLazyLimiter<L extends { dispose(): void }>(
+function useLazyLimiter<L extends { dispose(): void; flush(): unknown }>(
   create: () => L,
   deps: readonly unknown[],
   onAttach?: (limiter: L) => () => void
@@ -369,14 +372,13 @@ function useLazyLimiter<L extends { dispose(): void }>(
     abortQueued(reason?: unknown): void {
       abortQueue(boxOf(boxRef), reason);
     },
-    flushQueued(): L | null {
+    flushQueued(): boolean {
       const box = boxOf(boxRef);
-      if (box.queue.length === 0 || !box.create) return null;
-      // Installed now; the effect adopts it on re-attach, or the unmount check disposes it.
-      const limiter = box.limiter ?? installBox(box, box.create);
-      const failure = replayQueue(box, limiter);
-      if (failure) throw failure.error;
-      return limiter;
+      if (box.queue.length === 0) return false;
+      // Never run anything while detached/unmounted: whether the component is still mounted is
+      // only known on re-attach (then flush) or at the unmount check (then drop).
+      box.flushOnAttach = true;
+      return true;
     }
   }));
 
@@ -395,8 +397,19 @@ function useLazyLimiter<L extends { dispose(): void }>(
       disposeBox(box);
       installBox(box, box.create as () => L);
     }
-    // Replay calls queued while detached; errors are reported after the cleanup is registered.
-    const failure = replayQueue(box, box.limiter as L);
+    // Replay calls queued while detached (then a requested flush); errors are reported after the
+    // cleanup is registered.
+    const limiter = box.limiter as L;
+    let failure = replayQueue(box, limiter);
+    if (box.flushOnAttach) {
+      box.flushOnAttach = false;
+      try {
+        const flushed = limiter.flush();
+        if (flushed instanceof Promise) flushed.catch(() => undefined);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
     if (failure) reportAsync(failure.error);
     return () => {
       // Dispose synchronously (an unmount cancels pending work immediately, as before).
@@ -443,8 +456,9 @@ function useLimitedCallback<T extends AnyFunction>(
       limiter.abortQueued();
       limiter.peek()?.cancel();
     };
+    // With queued calls (effect detached), the flush happens when they replay on re-attach.
     const flush = (): ReturnType<T> | undefined =>
-      (limiter.flushQueued() ?? limiter.peek())?.flush();
+      limiter.flushQueued() ? undefined : limiter.peek()?.flush();
     const isPending = (): boolean =>
       limiter.hasQueued() || (limiter.peek()?.isPending() ?? false);
     const dispose = (): void => {
@@ -668,7 +682,7 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
       limiter.peek()?.cancel(reason);
     };
     const flush = (): Promise<TResult | undefined> => {
-      const instance = limiter.flushQueued() ?? limiter.peek();
+      const instance = limiter.flushQueued() ? null : limiter.peek();
       return instance ? instance.flush() : Promise.resolve(undefined);
     };
     const pending = (): boolean => limiter.hasQueued() || (limiter.peek()?.pending() ?? false);
@@ -693,13 +707,12 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
       // or settle as aborted when the component turns out not to be mounted.
       const queued = limiter.enqueue({
         run: (next) => {
-          next.apply(this, args).then(deferred.resolve, (error: unknown) => {
-            // Mirror the core exactly: handled only if the core marked this rejection handled
-            // (aborts; errors `onError` returned normally for). An error thrown BY `onError`
-            // stays unhandled, as in the core.
-            if (isRejectionHandled(error, onErrorRef.current !== undefined)) {
-              markRejectionHandled(deferred.promise, error);
-            }
+          const inner = next.apply(this, args);
+          inner.then(deferred.resolve, (error: unknown) => {
+            // Mirror the core exactly: handled only if the core marked this call's promise
+            // handled (aborts; errors `onError` returned normally for). An error thrown BY
+            // `onError` stays unhandled, as in the core.
+            if (isRejectionHandled(inner)) markRejectionHandled(deferred.promise);
             deferred.reject(error);
           });
         },
