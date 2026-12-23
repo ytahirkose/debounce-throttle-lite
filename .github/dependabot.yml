@@ -17,6 +17,23 @@ updates:
       dev-dependencies:
         dependency-type: development
         update-types: [minor, patch]
+    # Majors that need a coordinated migration are done by hand (e.g. TypeScript 7 is outside the
+    # ts-jest and typescript-eslint peer ranges, so its PR could only fail npm ci).
+    ignore:
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: eslint
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@eslint/js'
+        update-types: ['version-update:semver-major']
+      - dependency-name: typescript-eslint
+        update-types: ['version-update:semver-major']
+      - dependency-name: jest
+        update-types: ['version-update:semver-major']
+      - dependency-name: ts-jest
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/jest'
+        update-types: ['version-update:semver-major']
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
