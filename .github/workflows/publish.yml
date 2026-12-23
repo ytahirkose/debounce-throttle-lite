@@ -6,7 +6,10 @@ name: Publish to npm (manual)
 # Trusted publisher -> GitHub Actions: ytahirkose/debounce-throttle-lite, workflow publish.yml,
 # environment npm). No long-lived token is needed and npm attaches a provenance attestation.
 # Fallback only while trusted publishing is not configured: an NPM_TOKEN secret on the `npm`
-# environment (granular, publish-only, short expiry); delete it once trusted publishing works.
+# environment (granular, publish-only, short expiry). Delete it right after the first successful
+# OIDC publish (check that the release has a provenance attestation): if OIDC fails, npm silently
+# falls back to an existing token, so a leftover NPM_TOKEN would hide a broken trusted-publisher
+# setup and keep a long-lived credential usable.
 #
 # Two jobs, so no dependency code ever runs while an OIDC token can be requested:
 #   build   (contents: read)  verifies the ref, builds, packs and uploads the tarball (recording its

@@ -415,8 +415,11 @@ effect) need a browser-like global `window`; in non-DOM renderers or environment
 (React Native without a `window` shim, Ink, Web Workers, Deno without `window`) such calls are
 ignored like server-render calls, and calls from the first commit on work normally. Changing a timing option (`wait`,
 `leading`, …) recreates the limiter and cancels its pending call. `equalityFn` (default `Object.is`) stops objects recreated on every render from restarting
-the timer, also while a value is pending (since 1.8.2; when equal values arrive during the wait, the
-first one is kept).
+the timer, also while a value is pending (since 1.8.2). It must behave like an equality: symmetric
+and transitive (e.g. compare ids or keys, not `<=`), otherwise which value ends up committed is
+unspecified. When several equal values arrive during the wait, `useDebouncedValue` keeps the
+**first** one (they do not restart its timer), while `useThrottledValue` commits the **latest** one at
+its next trailing edge.
 
 ---
 

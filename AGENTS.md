@@ -32,7 +32,8 @@ Releases go through `.github/workflows/publish.yml` (manual, dry run by default,
 or a `v<version>` tag on `main`): an unprivileged job builds, packs (SHA-256 recorded) and tests; a
 separate `npm`-environment job with no checkout/install publishes that exact tarball with npm trusted
 publishing (OIDC, npm >= 11.5.1 on Node 24) and a provenance attestation; an `NPM_TOKEN` secret is
-only a fallback until trusted publishing is configured on npmjs.com. CI installs with
+only a fallback until trusted publishing is configured on npmjs.com, and must be deleted after the
+first successful OIDC publish (npm silently falls back to an existing token when OIDC fails). CI installs with
 `npm ci --ignore-scripts` and every GitHub Action is pinned to a full commit SHA.
 
 To inspect what will be published:
