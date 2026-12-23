@@ -106,7 +106,13 @@ export function useDebouncedValue<T>(
 
   useEffect(() => {
     const isEqual = equalityFnRef.current ?? Object.is;
-    if (isEqual(prevValueRef.current, value) && isEqual(committedValueRef.current, value)) {
+    // Skip a value equal to the last one passed on when it is already committed, or still
+    // pending (an equal object recreated by an unrelated re-render must not restart the timer).
+    // A recreated debouncer (option change) is not pending, so the value is passed on again.
+    if (
+      isEqual(prevValueRef.current, value) &&
+      (isEqual(committedValueRef.current, value) || debouncerRef.current?.isPending() === true)
+    ) {
       return;
     }
     prevValueRef.current = value;

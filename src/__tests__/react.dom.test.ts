@@ -13,7 +13,8 @@ import {
   useAsyncDebounce,
   useDebouncedCallback,
   useDebouncedValue,
-  useThrottledCallback
+  useThrottledCallback,
+  useThrottledValue
 } from '../react';
 
 const h = React.createElement;
@@ -738,5 +739,53 @@ describe.each([false, true])('useAsyncDebounce isolates throwing subscribe() lis
     expect((reported[0] as Error).message).toBe('listener boom');
 
     expect(() => view.unmount()).not.toThrow();
+  });
+});
+
+// 1.8.2: an equal value (by `equalityFn`) recreated by unrelated re-renders while a value is
+// pending must not restart the debounce timer (before, the value never settled).
+describe.each([false, true])('equalityFn while a value is pending (StrictMode=%s)', (strict) => {
+  const byId = (a: { id: number }, b: { id: number }) => a.id === b.id;
+  const wrapS = (node: unknown) => (strict ? h(React.StrictMode, null, node) : node);
+
+  it('useDebouncedValue: re-renders with an equal (recreated) object do not restart the timer', () => {
+    const seen: number[] = [];
+    function C({ id, tick }: { id: number; tick: number }) {
+      // A new object on every render (e.g. filters built inline), equal by id.
+      const v = useDebouncedValue({ id, tick }, 100, { equalityFn: byId });
+      seen.push(v.id);
+      return null;
+    }
+    const r = render(wrapS(h(C, { id: 1, tick: 0 })));
+    r.rerender(wrapS(h(C, { id: 2, tick: 0 })));
+    // Unrelated re-renders every 40 ms; the id stays 2.
+    for (let t = 1; t <= 5; t++) {
+      act(() => {
+        jest.advanceTimersByTime(40);
+      });
+      r.rerender(wrapS(h(C, { id: 2, tick: t })));
+    }
+    // 200 ms after the id changed to 2 (wait 100): it must have been committed.
+    expect(seen[seen.length - 1]).toBe(2);
+    r.unmount();
+  });
+
+  it('useThrottledValue (trailing): equal re-renders do not postpone the trailing update', () => {
+    const seen: number[] = [];
+    function C({ id, tick }: { id: number; tick: number }) {
+      const v = useThrottledValue({ id, tick }, 100, { equalityFn: byId, leading: false });
+      seen.push(v.id);
+      return null;
+    }
+    const r = render(wrapS(h(C, { id: 1, tick: 0 })));
+    r.rerender(wrapS(h(C, { id: 2, tick: 0 })));
+    for (let t = 1; t <= 5; t++) {
+      act(() => {
+        jest.advanceTimersByTime(40);
+      });
+      r.rerender(wrapS(h(C, { id: 2, tick: t })));
+    }
+    expect(seen[seen.length - 1]).toBe(2);
+    r.unmount();
   });
 });
