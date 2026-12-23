@@ -105,7 +105,15 @@ export function rateLimit<T extends AnyFunction>(
   if (options.now !== undefined && typeof options.now !== 'function') {
     throw new TypeError('rateLimit: `now` must be a function returning milliseconds');
   }
-  const clock: () => number = options.now ?? monotonicNow;
+  const rawClock: () => number = options.now ?? monotonicNow;
+  // A clock value that is not a finite number (e.g. `NaN` from a custom `now`) counts as "no time
+  // passed" (the last finite value, or 0 before any), so it can never lock the limiter forever.
+  let lastTime = 0;
+  const clock = (): number => {
+    const value = rawClock();
+    if (typeof value === 'number' && Number.isFinite(value)) lastTime = value;
+    return lastTime;
+  };
   if (windowType !== 'sliding' && windowType !== 'fixed') {
     throw new TypeError(
       `rateLimit: \`windowType\` must be 'sliding' or 'fixed', received ${String(windowType)}`

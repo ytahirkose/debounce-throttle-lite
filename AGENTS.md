@@ -28,8 +28,10 @@ supports Node >= 18. `src/__tests__/react.dom.test.ts` runs against real React (
 also installs React 18) in happy-dom and is skipped on Node < 20. `src/__tests__/react.test.ts`
 uses a mock React.
 
-Releases go through `.github/workflows/publish.yml` (manual, dry run by default): npm trusted
-publishing (OIDC, npm >= 11.5.1 on Node 24) with a provenance attestation; an `NPM_TOKEN` secret is
+Releases go through `.github/workflows/publish.yml` (manual, dry run by default, only from `main`
+or a `v<version>` tag on `main`): an unprivileged job builds, packs (SHA-256 recorded) and tests; a
+separate `npm`-environment job with no checkout/install publishes that exact tarball with npm trusted
+publishing (OIDC, npm >= 11.5.1 on Node 24) and a provenance attestation; an `NPM_TOKEN` secret is
 only a fallback until trusted publishing is configured on npmjs.com. CI installs with
 `npm ci --ignore-scripts` and every GitHub Action is pinned to a full commit SHA.
 

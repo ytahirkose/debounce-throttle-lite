@@ -76,7 +76,8 @@ type AsyncExecutionState = {
 
 - `retry` is strictly `AbortSignal`-aware: never retries after supersede, `.cancel()`, external `signal` abort, or `.dispose()`, and clears pending retry timers immediately.
 - `retries` is floored; `0`, negative, `NaN` and non-finite values (incl. `Infinity`) mean no retries.
-- A `.subscribe()` listener that throws does not affect the call or the other listeners; its error is rethrown asynchronously (`reportError`, else from a `setTimeout`).
+- A `.subscribe()` listener that throws does not affect the call or the other listeners; its error is rethrown asynchronously (`reportError`, else from a `setTimeout`, i.e. an uncaught exception in Node.js). Same for `useAsyncDebounce(...).subscribe()`.
+- `rateLimit` `now`: non-finite values count as "no time passed"; a clock going backwards restarts the window keeping used units (sliding and fixed).
 - `getState()` returns a frozen, referentially stable snapshot (`Object.is(a, b)` is `true` until a field changes), safe for `useSyncExternalStore(fn.subscribe, fn.getState, fn.getState)`.
 - `onSuccess(result, ...args)` and `onError(error, ...args)` are skipped for aborted/cancelled calls. In the async utilities (incl. `asyncBatchDebounce`), if either callback throws, the thrown error becomes the promise rejection. When `onError` returns normally, the rejection is marked handled: unawaited calls never raise `unhandledRejection`, awaiting callers still get the error. Without `onError`, `.catch()` unawaited calls yourself.
 - Sync `batchDebounce`: `fn` / `onSuccess` / `onError` run synchronously; a throw propagates to the caller (or from the timer).

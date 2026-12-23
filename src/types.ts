@@ -414,7 +414,9 @@ export interface RateLimitOptions<TArgs extends unknown[] = any[]> {
   /**
    * Clock in milliseconds (default: `performance.now()`, falling back to `Date.now()`). Pass it
    * when tests use fake timers that fake `Date` but not `performance` (e.g. `now: () => Date.now()`),
-   * or to drive the limiter from your own clock.
+   * or to drive the limiter from your own clock. A value that is not a finite number counts as
+   * "no time passed" (the last finite value is reused). If the clock goes backwards, the window
+   * restarts at the new time and keeps the units already used.
    */
   now?: () => number;
   /** Called with the call's arguments whenever a call is rejected */

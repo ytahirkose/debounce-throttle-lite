@@ -673,3 +673,70 @@ describe('server rendering (react-dom/server)', () => {
     }
   });
 });
+
+describe.each([false, true])('useAsyncDebounce isolates throwing subscribe() listeners (StrictMode=%s)', (strict) => {
+  const g = globalThis as { reportError?: (error: unknown) => void };
+  let original: typeof g.reportError;
+  let reported: unknown[];
+
+  beforeEach(() => {
+    original = g.reportError;
+    reported = [];
+    g.reportError = (error: unknown) => {
+      reported.push(error);
+    };
+  });
+
+  afterEach(() => {
+    if (original) g.reportError = original;
+    else delete g.reportError;
+  });
+
+  it('later listeners still run; mount effects, calls and unmount do not throw', async () => {
+    let seen = 0;
+    let api: { (q: string): Promise<string> } | undefined;
+    // Subscribes a throwing listener, then a normal one, in its mount effect (before the parent's
+    // effect attaches the limiter and notifies).
+    function Child({ fn }) {
+      React.useEffect(() => {
+        const offA = fn.subscribe(() => {
+          throw new Error('listener boom');
+        });
+        const offB = fn.subscribe(() => {
+          seen += 1;
+        });
+        return () => {
+          offA();
+          offB();
+        };
+      }, [fn]);
+      return null;
+    }
+    function Parent() {
+      const search = useAsyncDebounce(async (_signal: AbortSignal, q: string) => q.toUpperCase(), 10);
+      api = search;
+      return h(Child, { fn: search });
+    }
+
+    let view;
+    expect(() => {
+      view = render(wrap(h(Parent), strict));
+    }).not.toThrow();
+
+    let result: Promise<string> | undefined;
+    expect(() => {
+      act(() => {
+        result = api!('abc');
+      });
+    }).not.toThrow();
+    await act(async () => {
+      jest.advanceTimersByTime(20);
+    });
+    await expect(result).resolves.toBe('ABC');
+    expect(seen).toBeGreaterThan(0);
+    expect(reported.length).toBeGreaterThan(0);
+    expect((reported[0] as Error).message).toBe('listener boom');
+
+    expect(() => view.unmount()).not.toThrow();
+  });
+});

@@ -582,9 +582,16 @@ export function useAsyncDebounce<TArgs extends unknown[], TResult>(
       typeof retry === 'object' && retry !== null ? retry.shouldRetry : undefined;
   });
 
+  // Relays core state changes to React and to listeners added with `wrapped.subscribe`. Each
+  // listener is isolated like in the core: a throwing one cannot skip the others, nor throw out of
+  // the hook's effect, its cleanup (unmount) or the call that changed the state.
   const notifyRef = useRef<() => void>(() => {
     for (const listener of Array.from(listenersRef.current)) {
-      listener();
+      try {
+        listener();
+      } catch (error) {
+        reportAsync(error);
+      }
     }
   });
 

@@ -80,3 +80,24 @@ describe('rateLimit fixed window keeps used units when the clock goes back (R3-2
     expect(fn).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('rateLimit ignores non-finite clock values (R3 review N-3)', () => {
+  it.each(['fixed', 'sliding'] as const)('%s: a NaN from now() never locks the limiter', (windowType) => {
+    let now = Number.NaN;
+    const fn = jest.fn();
+    const limited = rateLimit(fn, { limit: 1, window: 1_000, windowType, now: () => now });
+    limited();
+    limited();
+    expect(fn).toHaveBeenCalledTimes(1);
+    now = 5_000; // the clock works again: more than a window has passed
+    expect(limited.remaining()).toBe(1);
+    limited();
+    expect(fn).toHaveBeenCalledTimes(2);
+    now = Number.POSITIVE_INFINITY; // treated as no time passed
+    limited();
+    expect(fn).toHaveBeenCalledTimes(2);
+    now = 6_000;
+    limited();
+    expect(fn).toHaveBeenCalledTimes(3);
+  });
+});

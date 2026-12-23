@@ -310,7 +310,9 @@ semantics); before 1.7.0 it behaved like `maxWait: wait`.
 A `.subscribe()` listener that throws does not break the call that changed the state nor the other
 listeners: its error is rethrown asynchronously (`reportError`, else from a `setTimeout`), like an
 error in an `EventTarget` listener (since 1.8.1; before, it was thrown into the caller and could
-leave the call running forever).
+leave the call running forever). This includes listeners added with `useAsyncDebounce(...).subscribe()`.
+In Node.js, which has no global `reportError`, the error surfaces as an uncaught exception from a
+timer and terminates the process by default, like any error thrown from a timer callback.
 
 ### `throttle` timing guarantee
 

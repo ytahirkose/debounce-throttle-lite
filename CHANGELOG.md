@@ -5,8 +5,9 @@
 ## [1.8.1] - 2026-12-22
 
 ### Fixes
-- **A throwing `.subscribe()` listener no longer breaks `asyncDebounce` / `asyncThrottle`.** The error used to be thrown into the caller (losing the returned promise) or out of the timer before `fn` ran, leaving the call stuck with `pending()` `true` forever. Listeners now run isolated: the others are still notified and the error is rethrown asynchronously (`reportError`, else from a `setTimeout`), like an `EventTarget` listener error. Behaviour change (bug fix): listener errors are no longer thrown synchronously into whoever triggered the state change. React's `useSyncExternalStore` listeners never throw, so `useAsyncDebounce` is unaffected.
+- **A throwing `.subscribe()` listener no longer breaks `asyncDebounce` / `asyncThrottle`.** The error used to be thrown into the caller (losing the returned promise) or out of the timer before `fn` ran, leaving the call stuck with `pending()` `true` forever. Listeners now run isolated: the others are still notified and the error is rethrown asynchronously (`reportError`, else from a `setTimeout`), like an `EventTarget` listener error. The same applies to listeners added with `useAsyncDebounce(...).subscribe()`: a throwing one no longer skips the other listeners (including React's own), and no longer throws out of the hook's mount effect, its unmount or the call. Behaviour change (bug fix): listener errors are no longer thrown synchronously into whoever triggered the state change. In Node.js (no global `reportError`) such an error surfaces as an uncaught exception from a timer, which terminates the process by default, as a throw from a timer callback always did; it is reported once per state change.
 - **`rateLimit` fixed window keeps its quota when the clock goes backwards** (a custom `now`, or the `Date.now()` fallback in runtimes without `performance`). It used to reset the window, allowing a fresh `limit` immediately; it now restarts at the new time and keeps the units already used, like the sliding window. The default `performance.now()` clock is monotonic and was not affected.
+- **`rateLimit` with a custom `now` returning `NaN` (or another non-finite value)** no longer locks the limiter forever (a `NaN` window start made every comparison false). Such a value now counts as "no time passed".
 
 ### Docs
 - `retry` / `retry.retries`: `0`, negative, `NaN` and non-finite values (including `Infinity`) mean no retries (unchanged behaviour, now documented).
@@ -15,9 +16,11 @@
 ### CI & supply chain
 - All GitHub Actions pinned to full commit SHAs, on current majors that run on the node24 action runtime; `persist-credentials: false`; least-privilege job permissions (Pages write and OIDC only in the deploy job); job timeouts; `npm ci --ignore-scripts`.
 - Node matrix 18, 20, 22, 24 and 26 (build on Node 24).
-- Publish workflow: Node 24 / npm >= 11.5.1 for npm trusted publishing (OIDC) with provenance, `npm` environment, no dependency cache, workflow input passed via `env`; `NPM_TOKEN` is only a documented fallback.
+- Publish workflow: Node 24 / npm >= 11.5.1 for npm trusted publishing (OIDC) with provenance, no dependency cache, workflow input passed via `env`; `NPM_TOKEN` is only a documented fallback.
 - Dependabot: 7-day cooldown (30 days for majors); minor/patch updates grouped, majors as separate PRs.
-- Dev dependencies: `rollup` 4.71.1, `@rollup/plugin-typescript` 12.4.0, `typescript-eslint` 8.77.0. `npm audit`: 0 vulnerabilities.
+- Publish workflow split into an unprivileged build job (ref check: `main` or a `v*` tag on `main` matching `package.json`; build, `npm pack` and upload with SHA-256 before any test runs; checks; dry run) and a publish job (`npm` environment, OIDC, no checkout or install) that re-checks the SHA-256, skips versions already on npm and publishes prereleases with `--tag next`.
+- Dependabot ignores majors that need a coordinated migration (TypeScript, ESLint, typescript-eslint, Jest/ts-jest).
+- Dev dependencies: `rollup` 4.71.1, `@rollup/plugin-typescript` 12.4.0, `typescript-eslint` 8.76.0 (lockfile regenerated so that every resolved version was published at least 7 days earlier). `npm audit`: 0 vulnerabilities.
 
 ## [1.8.0] - 2026-12-22
 
