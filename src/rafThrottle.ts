@@ -39,7 +39,12 @@ export function rafThrottle<T extends AnyFunction>(
   }
 
   function schedule(): void {
+    // A `requestAnimationFrame` that runs its callback synchronously (a common test mock,
+    // `cb => { cb(0); return 0; }`) has already invoked by the time it returns: then nothing is
+    // scheduled, otherwise the stale canceller would keep `pending` true and block every later call.
+    let ran = false;
     const callback = (): void => {
+      ran = true;
       cancelScheduled = undefined;
       invoke();
     };
@@ -49,6 +54,7 @@ export function rafThrottle<T extends AnyFunction>(
       typeof globalThis.cancelAnimationFrame === 'function'
     ) {
       const rafId = globalThis.requestAnimationFrame(callback);
+      if (ran) return;
       cancelScheduled = () => {
         if (typeof globalThis.cancelAnimationFrame === 'function') {
           globalThis.cancelAnimationFrame(rafId);
