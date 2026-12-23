@@ -284,7 +284,10 @@ have not started are always superseded by newer calls.
 - `cancel()`, `flush()`, `pending()` / `isPending()` with **no argument** target all keys; an
   explicitly passed `undefined` targets the `undefined` key.
 - With `maxKeys`, the least-recently-called key is evicted when a new key arrives, and its pending
-  trailing call is **flushed** (invoked immediately) instead of being silently dropped.
+  trailing call is **flushed** (invoked immediately) instead of being silently dropped. Eviction
+  does a bounded amount of work per call: if the flushed `func` itself adds keys synchronously,
+  they are trimmed once more, and the map can exceed `maxKeys` only by keys those flushes create
+  in turn until the next new key arrives (before 1.8.2 such a `func` could loop forever).
 - Return values are per key: a call returns the latest result for its own key while that key is
   active (e.g. the leading-edge result), otherwise `undefined`. `flush(key)` returns that key's
   result (`undefined` for an inactive key); `flush()` returns the result of the last flushed key.
