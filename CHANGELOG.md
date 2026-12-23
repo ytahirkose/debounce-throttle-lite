@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-23
+
+### Fixes
+- **`useDebouncedValue` settles again when equal values are re-rendered while one is pending.** With `equalityFn` (or any object recreated on every render), an unrelated re-render during the wait passed the equal object to the debouncer again and restarted the timer, so a component re-rendering more often than `wait` never updated the debounced value. That contradicted the documented "equal values do not (re)start the timer" and was a regression from 1.6.1. An equal value is now skipped while it is committed or still pending; after a timing option change it is still passed on to the new debouncer. When equal values arrive during the wait, the first one is kept (as already happened for values equal to the committed one). `useThrottledValue` was not affected.
+- **`rafThrottle` works with a synchronous `requestAnimationFrame`** (a common test mock, `cb => { cb(0); return 0; }`). Only the first call ran: a stale canceller kept `pending` `true` and every later call was dropped. Each call now runs immediately under such a mock.
+
+### Dev dependencies
+- `globals` 17.14.0 (ESLint globals only; the build output is unchanged). `npm audit`: 0 vulnerabilities.
+
 ## [1.8.1] - 2026-12-22
 
 ### Fixes
