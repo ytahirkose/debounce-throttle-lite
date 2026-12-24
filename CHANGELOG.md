@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-24
+
+### Fixes
+- **`keyedDebounce`: nothing is scheduled after an abort.** With `maxKeys`, when the `func` of an evicted key aborted the debouncer's own `signal`, the key being added was still scheduled and its `func` ran after the abort.
+
+### Dev dependencies
+- `globals` 17.15.0 (the build output is unchanged).
+
 ## [1.8.2] - 2026-12-23
 
 ### Fixes

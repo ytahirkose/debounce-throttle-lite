@@ -240,6 +240,11 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
         // A flushed `func` may have called this key itself: reuse that entry.
         entry = entries.get(key);
       }
+      // A flushed `func` may have aborted the signal: nothing may be scheduled after that.
+      // (Cast: TypeScript keeps the `false` it narrowed to before the flush.)
+      if ((signal as AbortSignal | undefined)?.aborted) {
+        return undefined;
+      }
     }
 
     if (entry) {
