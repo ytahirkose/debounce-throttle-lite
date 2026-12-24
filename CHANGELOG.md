@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.8.5] - 2026-12-25
+
+### Fixed
+- `rateLimit`: skip quota tracking and `cost > limit` rejection when `window <= 0` or `Infinity` (while preserving `remaining() === limit`).
+- Updated `llms.txt` (`6523 bytes` UMD min+gzip, CI Node matrix `18/20/22/24/26`), `AGENTS.md`, and `README.md`.
+
 ## [1.8.4] - 2026-12-24
 
 ### Fixed

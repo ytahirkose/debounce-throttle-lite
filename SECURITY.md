@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.8.x (latest: 1.8.4) | Yes |
+| 1.8.x (latest: 1.8.5) | Yes |
 | <= 1.7.x | No (upgrade to `1.8.x`) |
 
 Only the latest `1.8.x` release receives fixes. Node.js support follows `engines` (`>=18`): CI tests Node 18, 20, 22, 24 and 26 (18 and 20 are end-of-life upstream; narrowing `engines` would only happen in a major release), plus Bun, Deno and evergreen browsers (ES2020).
