@@ -40,4 +40,16 @@ describe('1.8.4: rateLimit().msUntilNextSlot with fractional costs', () => {
     expect(ms).toBeGreaterThan(0);
     expect(ms).toBeLessThanOrEqual(100);
   });
+
+  it.each([0, -100, Infinity])('treats window=%s as unlimited without blocking cost > limit', (win) => {
+    const fn = jest.fn((x: number) => x * 2);
+    const limited = rateLimit(fn, { limit: 1, window: win, cost: 5 });
+    expect(limited.remaining()).toBe(1);
+    expect(limited.msUntilNextSlot(5)).toBe(0);
+    expect(limited(2)).toBe(4);
+    expect(limited(3)).toBe(6);
+    expect(limited.remaining()).toBe(1);
+    expect(limited.msUntilNextSlot(5)).toBe(0);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1,6 +1,6 @@
 # debounce-throttle-lite
 
-> Zero-dependency TypeScript debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, asyncBatchDebounce, keyedDebounce, rafThrottle, rateLimit, and optional React 18/19 hooks (`debounce-throttle-lite/react`). Full UMD bundle is ~6 KB min+gzip (6360 bytes); ESM is tree-shakeable (`debounce` alone ≈ 0.7 KB).
+> Zero-dependency TypeScript debounce, throttle, asyncDebounce, asyncThrottle, batchDebounce, asyncBatchDebounce, keyedDebounce, rafThrottle, rateLimit, and optional React 18/19 hooks (`debounce-throttle-lite/react`). Full UMD bundle is ~6.4 KB min+gzip (6523 bytes); ESM is tree-shakeable (`debounce` alone ≈ 0.7 KB).
 
 ## Install
 
@@ -10,7 +10,7 @@ npm install debounce-throttle-lite
 
 - Package root (`debounce-throttle-lite`): framework-agnostic, zero runtime dependencies, ESM + CJS + UMD + `.d.ts`/`.d.cts`.
 - Optional React subpath (`debounce-throttle-lite/react`): `"use client";` directive, optional peer dependency `react >= 18.0.0`, React 18/19 StrictMode & SSR safe.
-- Requirements: Node.js >= 18.0.0 (CI: 18/20/22/24), Bun, Deno, or browsers with ES2020 (Chrome/Edge 80+, Firefox 74+, Safari 13.1+).
+- Requirements: Node.js >= 18.0.0 (CI: 18/20/22/24/26), Bun, Deno, or browsers with ES2020 (Chrome/Edge 80+, Firefox 74+, Safari 13.1+).
 - `debounce-throttle-lite/umd` is for `<script>`/CDN only (sets `window.DebounceThrottle`, no module exports); import the package root everywhere else.
 
 ## Core API (`debounce-throttle-lite`)

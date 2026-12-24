@@ -138,7 +138,7 @@ export function rateLimit<T extends AnyFunction>(
     warnOnce(`rateLimit window ${rawWindow} is not a positive finite number; calls are not limited.`);
   }
   const sliding = windowType === 'sliding';
-  const unlimited = limit === Infinity;
+  const unlimited = limit === Infinity || windowMs === 0;
   const rejectAll = limit <= 0;
 
   // Sliding: start times and costs of executions inside the current window (oldest at `head`).
@@ -195,7 +195,8 @@ export function rateLimit<T extends AnyFunction>(
 
   function remaining(): number {
     if (signal?.aborted || rejectAll) return 0;
-    if (unlimited) return Infinity;
+    if (limit === Infinity) return Infinity;
+    if (windowMs === 0) return limit;
     prune(clock());
     return Math.max(0, limit - used());
   }

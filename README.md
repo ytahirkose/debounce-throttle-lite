@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/LICENSE)
 
-Zero-dependency TypeScript `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, `keyedDebounce`, `rafThrottle`, and `rateLimit` utilities (~6 KB min+gzip for the full UMD bundle; tree-shakeable ESM, e.g. `debounce` alone ≈ 0.7 KB), plus optional zero-dep React 18/19 hooks (`debounce-throttle-lite/react`). Features race-condition `AbortController` cancellation, `AbortSignal`-aware retries, `useSyncExternalStore`-compatible observable state, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `llms.txt`.
+Zero-dependency TypeScript `debounce`, `throttle`, `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce`, `keyedDebounce`, `rafThrottle`, and `rateLimit` utilities (~6.4 KB min+gzip for the full UMD bundle; tree-shakeable ESM, e.g. `debounce` alone ≈ 0.7 KB), plus optional zero-dep React 18/19 hooks (`debounce-throttle-lite/react`). Features race-condition `AbortController` cancellation, `AbortSignal`-aware retries, `useSyncExternalStore`-compatible observable state, `maxWait`, `leading`/`trailing`, `.cancel()`, `.flush()`, `.dispose()`, `[Symbol.dispose]`, and `llms.txt`.
 
 **[Live Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)** · **[Full Guide →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/docs/GUIDE.md)** · **[llms.txt →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/llms.txt)** · **[Changelog →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/CHANGELOG.md)**
 
@@ -36,7 +36,7 @@ import { debounce, asyncDebounce, throttle } from 'debounce-throttle-lite';
 
 const controller = new AbortController();
 
-// Race-safe async search: aborts stale queued OR in-flight requests + AbortSignal-aware retry!
+// Race-safe async search: aborts stale queued or in-flight requests with AbortSignal-aware retry
 const searchUsers = asyncDebounce(
   async (signal: AbortSignal, query: string) => {
     const res = await fetch(`/api/users?q=${encodeURIComponent(query)}`, { signal });
@@ -128,7 +128,10 @@ const complete = rateLimit(callModel, {
 complete.msUntilNextSlot(2_000); // ms until a 2 000-token call would fit (Infinity if it never can)
 ```
 
-`limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window` should be a positive finite number of ms: a `window` `<= 0` or `Infinity` does not limit anything (1.7 behaviour; a one-time warning is logged when `process.env.NODE_ENV` is readable and not `"production"`, so production bundles and plain `<script>`/UMD use stay silent). A cost function is validated on every call, also with `limit: 0` or `Infinity`. `msUntilNextSlot()` is rounded up to whole milliseconds, so waiting that long with `setTimeout` never retries too early. An invalid `cost` or `windowType` also throws. A call that costs more than `limit` is rejected immediately. Zero-cost calls always run and are not recorded. A call that runs consumes its units even if it throws. Once the `signal` aborts, `remaining()` is `0` and `msUntilNextSlot()` is `Infinity`.
+- **Validation:** `limit` and `window` must be numbers (missing, non-number, or `NaN` throws `TypeError`); invalid `cost` or `windowType` also throws. A `cost` function is validated on every call (even when `limit` is `0` or `Infinity`).
+- **Limits & windows:** `limit <= 0` rejects every call; `limit: Infinity` or `window <= 0` / `Infinity` disables limiting (with a one-time non-production warning for invalid `window`). Without `cost`, fractional `limit` is floored so `remaining()` stays an integer.
+- **Cost & timing:** Calls costing more than `limit` reject immediately; zero-cost calls always run and are not recorded; running calls consume their units even if they throw. `msUntilNextSlot()` rounds up to whole milliseconds.
+- **Cancellation:** Once `signal` aborts, `remaining()` is `0` and `msUntilNextSlot()` is `Infinity`.
 
 **Fake timers:** `rateLimit` reads `performance.now()`, not `Date.now()`. Jest's modern fake timers fake both by default; if your fake-timer setup only fakes `Date`/`setTimeout` (check your Vitest or Sinon `toFake` list), either fake `performance` too or pass a clock: `rateLimit(fn, { limit, window, now: () => Date.now() })`.
 
