@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.8.6] - 2026-12-25
+
+### Documentation
+- Streamlined `README.md` for concise scannability.
+
 ## [1.8.5] - 2026-12-25
 
 ### Fixed
