@@ -262,8 +262,9 @@ export interface KeyedDebounceOptions<
   /**
    * Maximum number of active keys tracked simultaneously. When exceeded, the least-recently-called
    * key is evicted and its pending trailing call is flushed (invoked immediately) rather than dropped.
-   * Eviction is bounded: keys that `func` adds synchronously while being flushed are trimmed once
-   * more, and can exceed the limit only by keys those flushes create in turn (never an endless loop).
+   * Eviction is bounded: keys that `func` adds synchronously while being flushed are trimmed by one
+   * more pass before the new key is added, so the map can exceed the limit only by keys that second
+   * pass's flushes create in turn (never an endless loop).
    */
   maxKeys?: number;
 }

@@ -164,15 +164,14 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
   let evicting = false;
 
   /**
-   * Flushes and removes up to `count` least-recently-called keys (never `keep`). The count is fixed
+   * Flushes and removes up to `count` least-recently-called keys. The count is fixed
    * up front, so a `func` that adds keys while being flushed cannot make eviction loop forever.
    */
-  function evictOldest(count: number, keep?: { key: TKey }): void {
+  function evictOldest(count: number): void {
     evicting = true;
     try {
       for (let i = 0; i < count && entries.size > 0; i++) {
         const oldest = entries.keys().next().value as TKey;
-        if (keep && Object.is(oldest, keep.key)) break;
         flushKey(oldest);
       }
     } finally {
@@ -233,7 +232,9 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
       if (effectiveMaxKeys <= 0) {
         return undefined;
       }
-      if (!evicting && entries.size >= effectiveMaxKeys) {
+      // Keys that a flushed `func` adds are trimmed by one second pass; both passes have a fixed
+      // count, and both run before this key is added (a throw or cancel() leaves nothing behind).
+      for (let i = 0; i < 2 && !evicting && !entry && entries.size >= effectiveMaxKeys; i++) {
         // Evict the least-recently-called keys, flushing their pending trailing calls.
         evictOldest(entries.size - effectiveMaxKeys + 1);
         // A flushed `func` may have called this key itself: reuse that entry.
@@ -254,11 +255,6 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
         result: undefined
       };
       entries.set(key, entry);
-      // Keys that `func` added synchronously while the eviction above flushed were not evicted in
-      // turn (no endless loop); trim them once, again with a bounded count.
-      if (effectiveMaxKeys !== undefined && !evicting && entries.size > effectiveMaxKeys) {
-        evictOldest(entries.size - effectiveMaxKeys, { key });
-      }
     }
 
     const time = Date.now();

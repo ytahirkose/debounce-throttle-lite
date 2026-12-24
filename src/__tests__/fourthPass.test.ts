@@ -119,4 +119,65 @@ describe('keyedDebounce maxKeys eviction when func adds keys', () => {
     jest.advanceTimersByTime(60);
     expect(seen).toEqual(['a:1', 'b:1', 'c:outer']);
   });
+
+  // `func` adds a key while 'a' is evicted, then misbehaves while 'b' is evicted by the second
+  // (bounded) pass. Both passes run before the new key is inserted, so nothing is left behind and
+  // the results equal 1.8.1's.
+  function setup(act: 'throw' | 'cancel' | 'flush') {
+    const log: string[] = [];
+    let once = true;
+    const kd: ReturnType<typeof keyedDebounce<(k: string) => void>> = keyedDebounce(
+      (k: string) => {
+        log.push(k);
+        if (k === 'a' && once) {
+          once = false;
+          kd('s1');
+        }
+        if (k === 'b') {
+          if (act === 'throw') throw new Error('boom');
+          if (act === 'cancel') kd.cancel();
+          if (act === 'flush') kd.flush();
+        }
+      },
+      20,
+      { getKey: (k: string) => k, maxKeys: 2 }
+    );
+    kd('a');
+    kd('b');
+    return { kd, log };
+  }
+
+  it('a func that throws during eviction leaves the new key out (no timerless entry)', () => {
+    const { kd, log } = setup('throw');
+    expect(() => kd('c')).toThrow('boom');
+    expect(log).toEqual(['a', 'b']);
+    expect(kd.size).toBe(1);
+    expect(kd.pending('c')).toBe(false);
+    jest.advanceTimersByTime(100);
+    expect(log).toEqual(['a', 'b', 's1']);
+    expect(kd.size).toBe(0);
+    expect(kd.pending()).toBe(false);
+  });
+
+  it('a func that calls cancel() during eviction does not lose the new call', () => {
+    const { kd, log } = setup('cancel');
+    kd('c');
+    expect(kd.size).toBe(1);
+    expect(kd.pending('c')).toBe(true);
+    jest.advanceTimersByTime(100);
+    expect(log).toEqual(['a', 'b', 'c']);
+    expect(kd.size).toBe(0);
+  });
+
+  it('a func that calls flush() during eviction does not lose the new call', () => {
+    const { kd, log } = setup('flush');
+    kd('c');
+    expect(log).toEqual(['a', 'b', 's1']);
+    expect(kd.size).toBe(1);
+    expect(kd.pending('c')).toBe(true);
+    jest.advanceTimersByTime(100);
+    expect(log).toEqual(['a', 'b', 's1', 'c']);
+    expect(kd.size).toBe(0);
+    expect(kd.pending()).toBe(false);
+  });
 });
