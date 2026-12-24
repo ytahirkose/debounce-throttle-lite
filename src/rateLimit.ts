@@ -219,7 +219,8 @@ export function rateLimit<T extends AnyFunction>(
         return Math.max(0, Math.ceil(times[i] + windowMs - now));
       }
     }
-    return Infinity;
+    // Rounding of fractional costs can leave a tiny rest: everything has expired after the last one
+    return Math.max(0, Math.ceil(times[times.length - 1] + windowMs - now));
   }
 
   function reset(): void {

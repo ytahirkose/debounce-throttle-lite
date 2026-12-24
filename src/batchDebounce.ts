@@ -152,7 +152,8 @@ export function batchDebounce<TItem, TResult = void>(
     }
 
     const now = Date.now();
-    if (firstItemTime === undefined) {
+    // (`now < firstItemTime`: the system clock moved back; restart the maxWait window)
+    if (firstItemTime === undefined || now < firstItemTime) {
       firstItemTime = now;
     }
 
@@ -410,7 +411,8 @@ export function asyncBatchDebounce<TItem, TResult>(
     }
 
     const now = Date.now();
-    if (firstItemTime === undefined) {
+    // (`now < firstItemTime`: the system clock moved back; restart the maxWait window)
+    if (firstItemTime === undefined || now < firstItemTime) {
       firstItemTime = now;
     }
     if (!currentDeferred) {

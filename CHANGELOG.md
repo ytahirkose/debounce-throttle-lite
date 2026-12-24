@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.8.4] - 2026-12-24
+
+### Fixed
+- `batchDebounce` / `asyncBatchDebounce` keep honouring `maxWait` when the system clock is moved back, like the other functions. Under a steady stream of items, nothing was flushed until the clock had caught up.
+- `rateLimit().msUntilNextSlot()` could return `Infinity` with fractional costs because of rounding.
+
 ## [1.8.3] - 2026-12-24
 
 ### Fixes
