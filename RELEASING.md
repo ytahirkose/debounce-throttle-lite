@@ -1,13 +1,13 @@
 # Releasing debounce-throttle-lite
 
-`.github/workflows/publish.yml` publishes pushed `v*.*.*` tags using npm trusted publishing (OIDC) with SLSA provenance attestation.
+`.github/workflows/release.yml` publishes pushed `v*.*.*` tags using npm trusted publishing (OIDC) with SLSA provenance attestation.
 
 ## One-time setup
 
 1. On npmjs.com (`https://www.npmjs.com/package/debounce-throttle-lite/access`), register **Trusted Publisher → GitHub Actions**:
    - Owner: `ytahirkose`
    - Repository: `debounce-throttle-lite`
-   - Workflow filename: `publish.yml`
+   - Workflow filename: `release.yml`
    - Environment: `npm`
 2. Ensure GitHub Environment `npm` exists (`Settings → Environments → npm`).
 

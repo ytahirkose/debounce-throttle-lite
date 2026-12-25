@@ -3,7 +3,7 @@ name: Publish to npm (manual)
 # Manual only. Defaults to a dry run; uncheck "dry-run" to really publish.
 #
 # Release path: npm trusted publishing (OIDC). Configure it once on npmjs.com (package settings ->
-# Trusted publisher -> GitHub Actions: ytahirkose/debounce-throttle-lite, workflow publish.yml,
+# Trusted publisher -> GitHub Actions: ytahirkose/debounce-throttle-lite, workflow release.yml,
 # environment npm). No long-lived token is needed and npm attaches a provenance attestation.
 # Fallback only while trusted publishing is not configured: an NPM_TOKEN secret on the `npm`
 # environment (granular, publish-only, short expiry). Delete it right after the first successful
