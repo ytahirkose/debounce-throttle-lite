@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>debounce-throttle-lite v1.8.7 — Live Timeline &amp; Async Race-Condition Lab</title>
+  <title>debounce-throttle-lite v1.8.8 — Live Timeline &amp; Async Race-Condition Lab</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -279,7 +279,7 @@
   <div class="container">
     <header>
       <div>
-        <h1>debounce-throttle-lite v1.8.7</h1>
+        <h1>debounce-throttle-lite v1.8.8</h1>
         <p class="subtitle">Interactive 3-lane execution timeline &amp; <code>asyncDebounce</code> race-condition cancellation lab</p>
       </div>
       <div class="badges">
@@ -450,7 +450,7 @@
       const candidates = [
         { label: './dist/index.js', path: './dist/index.js' },
         { label: '../dist/index.js', path: '../dist/index.js' },
-        { label: 'esm.sh/debounce-throttle-lite@1.8.7', path: 'https://esm.sh/debounce-throttle-lite@1.8.7' }
+        { label: 'esm.sh/debounce-throttle-lite@1.8.8', path: 'https://esm.sh/debounce-throttle-lite@1.8.8' }
       ];
       for (const c of candidates) {
         try {
@@ -472,7 +472,7 @@
         }
       }
 
-      // Simplified inline fallback (subset of debounce-throttle-lite 1.8.7 behaviour)
+      // Simplified inline fallback (subset of debounce-throttle-lite 1.8.8 behaviour)
       function fallbackDebounce(func, wait, options = {}) {
         const w = Number.isFinite(wait) ? Math.max(0, wait) : 0;
         const { leading = false, trailing = true, maxWait, signal } = options;
@@ -945,7 +945,7 @@
     // rateLimit quota lab (independent of the timeline script above).
     const card = document.getElementById('ratelimit-card');
     let rateLimit;
-    for (const path of ['./dist/index.js', '../dist/index.js', 'https://esm.sh/debounce-throttle-lite@1.8.7']) {
+    for (const path of ['./dist/index.js', '../dist/index.js', 'https://esm.sh/debounce-throttle-lite@1.8.8']) {
       try {
         const mod = await import(path);
         // Needs the 1.8.0 rateLimit (cost option); older builds are skipped.

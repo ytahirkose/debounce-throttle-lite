@@ -1,76 +1,52 @@
-# AGENTS.md — Repository Guide for Coding Agents
+# Working on this repository
 
-## Overview
+This file is for coding agents that change `debounce-throttle-lite` itself. To use the package in another project, read [llms.txt](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/llms.txt).
 
-`debounce-throttle-lite` is a zero-runtime-dependency TypeScript utility library providing sync/async debounce, throttle, batching, per-key debouncing, `requestAnimationFrame` throttling, quota-based `rateLimit`, and an optional React 18/19 hooks subpath (`debounce-throttle-lite/react`).
+## Commands
 
-## Verification Commands
-
-Always run all five checks before considering a change complete:
+Run these before you call a change complete:
 
 ```bash
-npm run typecheck   # tsc --noEmit
-npm run lint        # eslint "src/**/*.ts" scripts
-npm test            # jest (ts-jest, node testEnvironment)
-npm run build       # rollup -c && node scripts/fix-dts.mjs
-npm run test:dist   # node scripts/smoke-dist.mjs (ESM/CJS/UMD/React, shared core chunk, dts node16 fixtures)
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run test:dist     # ESM, CommonJS, UMD, React entry and type declarations
+npm run test:runtime  # runtime-neutral import, also used for Bun and Deno
+npm run test:pack     # installs the packed tarball in an empty project
 ```
 
-Extra checks (CI runs them on Node 18/20/22/24/26 against the Node 24 build, plus Bun and Deno):
+- The build needs Node.js 20 or later. The published package supports 18.
+- `src/__tests__/react.dom.test.ts` uses real React in happy-dom and is skipped on Node.js 18. CI also runs it with React 18. `react.test.ts` uses a mock of React.
+- Releases are described in `RELEASING.md`. The workflow is `.github/workflows/release.yml`.
 
-```bash
-npm run test:runtime  # scripts/smoke-runtime.mjs: runtime-agnostic import of dist/index.js
-npm run test:pack     # scripts/smoke-pack.mjs: npm pack -> install tarball -> ESM/CJS import
-```
+## Source files
 
-Notes: the build toolchain (`@rollup/plugin-terser` 1.x) needs Node >= 20; the published package
-supports Node >= 18. `src/__tests__/react.dom.test.ts` runs against real React (19 by default; CI
-also installs React 18) in happy-dom and is skipped on Node < 20. `src/__tests__/react.test.ts`
-uses a mock React.
+| File | Contents |
+| --- | --- |
+| `src/index.ts` | Main entry, named and default exports |
+| `src/types.ts` | All public types |
+| `src/utils.ts` | Shared helpers for delays, abort errors, promises, retry and state |
+| `src/debounce.ts`, `src/throttle.ts`, `src/rafThrottle.ts` | Sync functions |
+| `src/asyncDebounce.ts`, `src/asyncThrottle.ts` | Async functions |
+| `src/keyedDebounce.ts`, `src/batchDebounce.ts`, `src/rateLimit.ts` | Per-key, batching, quota |
+| `src/react.ts` | Hooks |
+| `src/react-ambient.d.ts` | Lets `tsc` build without `@types/react`. Must not reach `dist/` |
+| `rollup.config.js`, `scripts/fix-dts.mjs` | Build. Both entries share `dist/core.*`. The script writes file extensions and `.d.cts` files |
 
-Releases go through `.github/workflows/publish.yml` (manual, dry run by default, only from `main`
-or a `v<version>` tag on `main`): an unprivileged job builds, packs (SHA-256 recorded) and tests; a
-separate `npm`-environment job with no checkout/install publishes that exact tarball with npm trusted
-publishing (OIDC, npm >= 11.5.1 on Node 24) and a provenance attestation; an `NPM_TOKEN` secret is
-only a fallback until trusted publishing is configured on npmjs.com, and must be deleted after the
-first successful OIDC publish (npm silently falls back to an existing token when OIDC fails). CI installs with
-`npm ci --ignore-scripts` and every GitHub Action is pinned to a full commit SHA.
+## Rules
 
-To inspect what will be published:
-
-```bash
-npm pack --dry-run --json --cache /tmp/npm-cache
-```
-
-## Architecture
-
-- `src/index.ts` — Core framework-agnostic entrypoint (named + default exports).
-- `src/types.ts` — Public interfaces and `SymbolDisposable` conditional type.
-- `src/utils.ts` — Internal helpers (`normalizeDelay`/`MAX_DELAY`, `createAbortError`, `toAbortError`, `createDeferred`, `settleAbortedDeferred`, `attachDispose`, `normalizeRetry`, `createAsyncStateStore`).
-- `src/debounce.ts` — Sync `debounce`.
-- `src/throttle.ts` — Sync `throttle`.
-- `src/asyncDebounce.ts` — Race-safe `asyncDebounce` with retry & observable state.
-- `src/asyncThrottle.ts` — Race-safe `asyncThrottle` (`abortPrevious`, retry & observable state).
-- `src/batchDebounce.ts` — `batchDebounce` & `asyncBatchDebounce`.
-- `src/keyedDebounce.ts` — Per-key `keyedDebounce` with `Map` auto-GC & LRU eviction flush.
-- `src/rafThrottle.ts` — `rafThrottle` with `setTimeout(..., 16)` fallback.
-- `src/rateLimit.ts` — `rateLimit` (sliding/fixed window, weighted `cost`, monotonic clock, O(1) amortized head-index queue, rejects over-quota calls, no timers, `TypeError` only for non-number/`NaN` `limit`/`window` and invalid `cost`/`windowType`/`now`; `limit <= 0` rejects all and `window <= 0` or `Infinity` limits nothing, as in 1.7).
-- `src/react.ts` — Optional `debounce-throttle-lite/react` hooks (`useDebouncedValue`, `useThrottledValue`, `useDebouncedCallback`, `useThrottledCallback`, `useAsyncDebounce`). Callback hooks use lazy wrapper-ref initialization (`if (!wrapperRef.current)`) via `useLazyLimiter`: limiter created lazily on first call (never on the server), options and callback refs published in `useInsertionEffect`, disposed synchronously on cleanup; calls while detached/unmounted are queued (replayed on re-attach, aborted after a microtask), replay errors are reported asynchronously so the effect always returns its cleanup, and `cancel`/`flush`/`isPending`/`dispose` include queued calls. Linted with `eslint-plugin-react-hooks` (incl. React Compiler rules): no render-phase ref access.
-- `src/react-ambient.d.ts` — Internal ambient `declare module 'react'` shim so `tsc` builds without installing `@types/react`. Never emit or reference this file in `dist/`.
-- `rollup.config.js` — Code-split ESM/CJS builds: entries `dist/index.{js,cjs}` and `dist/react.{js,cjs}` share one `dist/core.{js,cjs}` chunk (`external: ['react']`); self-contained `dist/index.umd.min.js`.
-- `scripts/fix-dts.mjs` — Post-build script that rewrites relative `.d.ts` specifiers to `.js`, emits `.d.cts` twins with `.cjs`, and prepends `"use client";\n` at byte 0 of `dist/react.js` and `dist/react.cjs`.
-- `scripts/smoke-dist.mjs` — Verifies ESM/CJS/UMD/React outputs, `"use client";` byte-0 directive, zero Node-only declaration leaks, and `tsc -p` against `scripts/dts-fixtures/` (`moduleResolution: node16`, with & without `esnext.disposable`).
-
-## Hard Invariants
-
-1. **Zero runtime dependencies.** `react` is strictly an optional `peerDependency` (`>=18.0.0`).
-2. **100% backwards compatibility** for existing public APIs (keep `pending` as a property on sync utilities and a method on async/batch/keyed utilities; keep `isPending()` on every scheduling utility; `rateLimit` schedules nothing and intentionally has no `pending`).
-3. **No Node-only types in public declarations (`dist/*.d.ts`, `dist/*.d.cts`).** Never leak `Buffer`, `BufferEncoding`, or `NodeJS.Timeout`. Use `Uint8Array`, `string`, and `ReturnType<typeof setTimeout>`.
-4. **`"use client";` at byte 0 of `dist/react.js` and `dist/react.cjs` ONLY.** Do not add `"use client";` to `dist/index.*`.
-5. **Conditional `[Symbol.dispose]` typing.** Keep `SymbolDisposable` so declarations compile cleanly with `lib: ["es2020", "dom"]` and `skipLibCheck: false`.
-6. **Abort & timer hygiene.** Clear debounce/throttle/retry timers and detach `AbortSignal` listeners in `.dispose()`; never retry after abort/cancel; increment `cancelGen`/`invokeGen` guards against re-entrant abort listeners.
-7. **Do not commit, tag, push, or publish** unless explicitly requested by the maintainer.
-8. **Timer delays go through `normalizeDelay()`** (clamps to `0..2147483647`); `maxWait: Infinity` means no maximum.
-9. **Async user callbacks (`onSuccess`, `onError`) must never produce unhandled rejections from inside the library**; a throwing callback's error becomes the call's rejection, and a rejection already handled by a normally-returning `onError` is marked handled. Sync `batchDebounce` callbacks throw synchronously by design.
-10. **`throttle` never invokes sooner than `wait` after the previous invocation** (property test in `src/__tests__/secondPass.test.ts`).
-11. **`rateLimit` uses `performance.now()`** (fallback `Date.now()`, or the `now` option); keep it O(1) amortized per call and never record zero-cost calls.
+1. No runtime dependencies. `react` is an optional peer dependency.
+2. Do not break the public API. `pending` stays a property on the sync functions and a method on the async, batch and keyed ones.
+3. No Node.js types in `dist/*.d.ts`: no `Buffer`, no `NodeJS.Timeout`.
+4. `"use client";` is the first line of `dist/react.js` and `dist/react.cjs`, and of no other file.
+5. Declarations must compile with `lib: ["es2020", "dom"]` and `skipLibCheck: false`. That is why `SymbolDisposable` is a conditional type.
+6. In the async options, callbacks use `UninferredArgs<TArgs>`, so that only `fn` decides the argument types.
+7. `dispose()` clears every timer and removes the `AbortSignal` listener. Nothing is retried after an abort.
+8. Abort listeners and callbacks can call back into the same function. The `cancelGen` and `invokeGen` counters guard against that. Add a test when you touch them.
+9. Every delay goes through `normalizeDelay()`.
+10. An error thrown by an async callback becomes the rejection of that call. It must never be an unhandled rejection from inside the library.
+11. `throttle` leaves at least `wait` ms between two runs, also when a timer fires early.
+12. `rateLimit` creates no timers, costs O(1) amortized per call and does not record calls with cost 0.
+13. In `src/react.ts`, do not read or write refs during render, except to create the wrapper once. ESLint checks the React Compiler rules.
+14. Do not commit, tag, push or publish unless the maintainer asks.

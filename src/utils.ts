@@ -1,4 +1,4 @@
-import type { AsyncExecutionState, RetryOptions } from './types';
+import type { AsyncExecutionState, RetryOptions, SymbolDisposable } from './types';
 
 export interface Deferred<T> {
   promise: Promise<T>;
@@ -99,7 +99,7 @@ export function settleAbortedDeferred<T>(
   deferred.reject(error);
 }
 
-export function attachDispose<T extends { dispose: () => void }>(target: T): T {
+export function attachDispose<T extends { dispose: () => void }>(target: T): T & SymbolDisposable {
   if (
     typeof Symbol !== 'undefined' &&
     'dispose' in Symbol &&
@@ -107,7 +107,7 @@ export function attachDispose<T extends { dispose: () => void }>(target: T): T {
   ) {
     (target as unknown as Record<symbol, () => void>)[Symbol.dispose] = target.dispose;
   }
-  return target;
+  return target as T & SymbolDisposable;
 }
 
 export interface NormalizedRetry {
@@ -226,4 +226,14 @@ export function normalizeDelay(ms: number | undefined): number {
     return 0;
   }
   return Math.min(ms, MAX_DELAY);
+}
+
+/**
+ * Timers can fire up to about a millisecond before the clock reaches their due time. Returns the
+ * rest to wait in that case, else `0`. A larger rest means the clock is not the timers' clock
+ * (moved back, or a test that fakes only `setTimeout`), so there is nothing to wait for.
+ */
+export function earlyTimerRest(lastInvokeTime: number | undefined, wait: number, now: number): number {
+  const rest = lastInvokeTime === undefined ? 0 : lastInvokeTime + wait - now;
+  return rest > 0 && rest <= 2 ? rest : 0;
 }

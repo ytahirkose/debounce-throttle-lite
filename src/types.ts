@@ -11,11 +11,17 @@ export type DisposeSymbol = SymbolConstructor extends { readonly dispose: infer 
   : never;
 
 /**
- * Optional Explicit Resource Management member (`[Symbol.dispose]`), present on the
- * returned functions at runtime when `Symbol.dispose` exists. Typed as `{}` for
- * consumers without the `esnext.disposable` lib.
+ * `[Symbol.dispose]`, so `using fn = debounce(...)` works. At runtime it is there when
+ * `Symbol.dispose` exists; the type is `{}` for consumers without the `esnext.disposable` lib.
  */
-export type SymbolDisposable = { [K in DisposeSymbol]?: () => void };
+export type SymbolDisposable = { [K in DisposeSymbol]: () => void };
+
+/**
+ * `TArgs`, but not used to infer it: the arguments come from `fn` alone. Without this,
+ * `asyncDebounce(async (signal, q: string) => ..., 300, { onSuccess: setResults })` would infer
+ * "no arguments" from `setResults`. (TypeScript's own `NoInfer` needs 5.4 or later.)
+ */
+type UninferredArgs<TArgs extends unknown[]> = [TArgs][TArgs extends unknown[] ? 0 : never];
 
 /**
  * Options for debounce function
@@ -126,14 +132,14 @@ export interface AsyncDebounceOptions<TArgs extends unknown[] = any[], TResult =
    */
   onAbort?: 'reject' | 'ignore';
   /** Callback invoked when an execution resolves successfully (not called for aborted calls) */
-  onSuccess?: (result: TResult, ...args: TArgs) => void;
+  onSuccess?: (result: TResult, ...args: UninferredArgs<TArgs>) => void;
   /**
    * Callback invoked when an execution fails with a non-abort error (after retries are exhausted).
    * The call's promise still rejects; when `onError` returns normally that rejection is marked as
    * handled, so unawaited calls do not raise `unhandledRejection` (awaiting callers still get it).
    * If it throws, the thrown error becomes the promise rejection.
    */
-  onError?: (error: unknown, ...args: TArgs) => void;
+  onError?: (error: unknown, ...args: UninferredArgs<TArgs>) => void;
   /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
   retry?: number | RetryOptions;
 }
@@ -190,14 +196,14 @@ export interface AsyncThrottleOptions<TArgs extends unknown[] = any[], TResult =
    */
   abortPrevious?: boolean;
   /** Callback invoked when an execution resolves successfully (not called for aborted calls) */
-  onSuccess?: (result: TResult, ...args: TArgs) => void;
+  onSuccess?: (result: TResult, ...args: UninferredArgs<TArgs>) => void;
   /**
    * Callback invoked when an execution fails with a non-abort error (after retries are exhausted).
    * The call's promise still rejects; when `onError` returns normally that rejection is marked as
    * handled, so unawaited calls do not raise `unhandledRejection` (awaiting callers still get it).
    * If it throws, the thrown error becomes the promise rejection.
    */
-  onError?: (error: unknown, ...args: TArgs) => void;
+  onError?: (error: unknown, ...args: UninferredArgs<TArgs>) => void;
   /** Retry configuration for non-abort failures (AbortSignal-aware; never retries after abort/cancel) */
   retry?: number | RetryOptions;
 }

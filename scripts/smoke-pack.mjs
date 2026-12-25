@@ -13,11 +13,12 @@ const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const work = mkdtempSync(join(tmpdir(), 'dtl-pack-'));
 
 try {
-  const packed = JSON.parse(
-    execFileSync(npm, ['pack', '--json', '--pack-destination', work], { cwd: root, encoding: 'utf8' })
+  // npm 11 prints an array, npm 12 an object keyed by package name.
+  const [packed] = Object.values(
+    JSON.parse(execFileSync(npm, ['pack', '--json', '--pack-destination', work], { cwd: root, encoding: 'utf8' }))
   );
-  const tarball = join(work, packed[0].filename);
-  const files = packed[0].files.map((f) => f.path);
+  const tarball = join(work, packed.filename);
+  const files = packed.files.map((f) => f.path);
   for (const required of ['dist/index.js', 'dist/index.cjs', 'dist/core.js', 'dist/core.cjs', 'dist/react.js', 'dist/react.cjs', 'dist/index.umd.min.js', 'llms.txt', 'AGENTS.md', 'SECURITY.md']) {
     assert.ok(files.includes(required), `tarball contains ${required}`);
   }

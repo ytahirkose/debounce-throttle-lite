@@ -1,15 +1,10 @@
-name: Publish to npm (manual)
+name: Publish to npm
 
-# Manual only. Defaults to a dry run; uncheck "dry-run" to really publish.
+# Runs when a v*.*.* tag is pushed (publishes), or manually (dry run unless "dry-run" is unchecked).
 #
 # Release path: npm trusted publishing (OIDC). Configure it once on npmjs.com (package settings ->
 # Trusted publisher -> GitHub Actions: ytahirkose/debounce-throttle-lite, workflow release.yml,
 # environment npm). No long-lived token is needed and npm attaches a provenance attestation.
-# Fallback only while trusted publishing is not configured: an NPM_TOKEN secret on the `npm`
-# environment (granular, publish-only, short expiry). Delete it right after the first successful
-# OIDC publish (check that the release has a provenance attestation): if OIDC fails, npm silently
-# falls back to an existing token, so a leftover NPM_TOKEN would hide a broken trusted-publisher
-# setup and keep a long-lived credential usable.
 #
 # Two jobs, so no dependency code ever runs while an OIDC token can be requested:
 #   build   (contents: read)  verifies the ref, builds, packs and uploads the tarball (recording its
@@ -84,6 +79,10 @@ jobs:
           esac
 
       - run: npm ci --ignore-scripts
+      - name: Audit dependencies and verify registry signatures
+        run: |
+          npm audit --audit-level=high
+          npm audit signatures
       - run: npm run build
 
       # Pack and upload before any test code runs, so the published bytes are fixed here.
@@ -91,7 +90,7 @@ jobs:
         id: pack
         run: |
           mkdir -p "$RUNNER_TEMP/pkg"
-          tarball="$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pkg" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].filename))')"
+          tarball="$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pkg" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(Object.values(JSON.parse(s))[0].filename))')"
           sha256="$(sha256sum "$RUNNER_TEMP/pkg/$tarball" | cut -d' ' -f1)"
           {
             echo "name=$(node -p 'require("./package.json").name')"
@@ -157,8 +156,6 @@ jobs:
           NAME: ${{ needs.build.outputs.name }}
           VERSION: ${{ needs.build.outputs.version }}
           TARBALL: ${{ needs.build.outputs.tarball }}
-          # Empty unless the fallback secret exists; npm then authenticates with OIDC.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "::notice::$NAME@$VERSION is already on npm; nothing to publish"

@@ -1,5 +1,5 @@
 import { AnyFunction, ThrottleOptions, DebouncedThrottledFunction } from './types';
-import { attachDispose, normalizeDelay } from './utils';
+import { attachDispose, earlyTimerRest, normalizeDelay } from './utils';
 
 /**
  * Creates a throttled function that only invokes func at most once per every wait milliseconds.
@@ -47,7 +47,13 @@ export function throttle<T extends AnyFunction>(
   function timerExpired(): void {
     timeoutId = undefined;
     if (trailing && lastArgs !== undefined) {
-      invokeFunc(Date.now());
+      const now = Date.now();
+      const rest = earlyTimerRest(lastInvokeTime, normalizedWait, now);
+      if (rest > 0) {
+        timeoutId = setTimeout(timerExpired, rest);
+        return;
+      }
+      invokeFunc(now);
     } else {
       lastArgs = undefined;
       lastThis = undefined;

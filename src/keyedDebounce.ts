@@ -122,6 +122,13 @@ export function keyedDebounce<T extends AnyFunction, TKey = string>(
     }
     const time = Date.now();
     if (shouldInvoke(entry, time)) {
+      const quietFor = time - (entry.lastCallTime ?? 0);
+      if (leading && entry.lastArgs !== undefined && quietFor >= 0 && quietFor < normalizedWait) {
+        // `maxWait` ran out in the middle of a burst. Keep the key until the burst is over:
+        // without its entry, the next call would count as a new burst and run on the leading edge.
+        entry.timeoutId = setTimeout(() => timerExpired(key, entry), normalizedWait - quietFor);
+        return invokeEntry(entry, time);
+      }
       return trailingEdge(key, entry, time);
     }
     entry.timeoutId = setTimeout(() => timerExpired(key, entry), remainingWait(entry, time));

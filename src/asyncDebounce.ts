@@ -286,6 +286,10 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
               failCall(hookError);
               return;
             }
+            // The hooks may have cancelled this call: never arm a timer that nothing would clear.
+            if (entry.deferred.settled) {
+              return;
+            }
             if (allowed) {
               if (delayMs === 0) {
                 runAttempt(nextAttempt);
@@ -428,7 +432,8 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
         abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
         abortInFlight(createAbortError('Superseded by newer call'), deferred.promise, false);
         if (cancelGen !== gen || signal?.aborted) {
-          clearTimer();
+          // The timer belongs to a newer call when the abort listener cancelled and then called again.
+          if (invokeGen === callId) clearTimer();
           settleAborted(deferred, lastCancelError ?? toAbortError(signal?.reason, 'Cancelled'));
           syncState();
           return deferred.promise;
@@ -464,7 +469,8 @@ export function asyncDebounce<TArgs extends unknown[], TResult>(
     abortQueued(createAbortError('Superseded by newer call'), deferred.promise);
     abortInFlight(createAbortError('Superseded by newer call'), deferred.promise, false);
     if (cancelGen !== gen || signal?.aborted) {
-      clearTimer();
+      // The timer belongs to a newer call when the abort listener cancelled and then called again.
+      if (invokeGen === callId) clearTimer();
       settleAborted(deferred, lastCancelError ?? toAbortError(signal?.reason, 'Cancelled'));
       syncState();
       return deferred.promise;

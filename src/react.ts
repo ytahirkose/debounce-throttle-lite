@@ -37,7 +37,11 @@ import {
  */
 export interface UseAsyncDebounceResult<TArgs extends unknown[], TResult>
   extends AsyncDebouncedFunction<TArgs, TResult> {
-  /** Reactive state snapshot (`useSyncExternalStore`-driven) */
+  /**
+   * Current state; the component re-renders when it changes. Read it at the top level of the
+   * component (`const { state } = search`): the hook returns the same function on every render, so
+   * React Compiler can treat a read inside a condition as unchanged and keep showing an old value.
+   */
   readonly state: AsyncExecutionState;
 }
 
@@ -546,6 +550,17 @@ export function useThrottledCallback<T extends AnyFunction>(
  * React 18/19 StrictMode & SSR safe; aborts in-flight work and clears retry/debounce timers
  * on unmount. Inline callbacks (`fn`, `onSuccess`, `onError`, `retry.delay`, `retry.shouldRetry`)
  * never reset active timers or cancel in-flight requests.
+ *
+ * @example
+ * ```tsx
+ * const search = useAsyncDebounce(
+ *   async (signal, q: string) => (await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal })).text(),
+ *   300,
+ *   { onSuccess: setResult, onError: console.error }
+ * );
+ * const { state } = search; // read it here, not inside a condition
+ * return <input onChange={(e) => void search(e.target.value)} aria-busy={state.running} />;
+ * ```
  */
 export function useAsyncDebounce<TArgs extends unknown[], TResult>(
   fn: (signal: AbortSignal, ...args: TArgs) => Promise<TResult>,

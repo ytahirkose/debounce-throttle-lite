@@ -1,5 +1,6 @@
 import {
   debounce,
+  asyncDebounce,
   asyncThrottle,
   keyedDebounce,
   batchDebounce,
@@ -47,4 +48,13 @@ const rl: RateLimitedFunction<(x: number) => number> = rateLimit((x: number) => 
 });
 const left: number = rl.remaining();
 const tcb = useThrottledCallback((x: number) => x, 10);
+// `fn` alone decides the arguments, also when `signal` is not annotated and a callback takes fewer.
+declare const setItems: (items: string[]) => void;
+const cb1 = asyncDebounce(async (signal, q: string) => [q, String(signal.aborted)], 10, { onSuccess: setItems });
+const cb2 = asyncThrottle(async (signal, q: string) => [q, String(signal.aborted)], 10, { onSuccess: setItems });
+const cb3 = useAsyncDebounce(async (signal, q: string) => [q, String(signal.aborted)], 10, {
+  onSuccess: setItems,
+  onError: (_error, q) => void q.length
+});
+void [cb1('a'), cb2('a'), cb3('a')];
 void [pending, isPending, st, unsub, k, b, ab, v1, v2, cb, adState, left, tcb];

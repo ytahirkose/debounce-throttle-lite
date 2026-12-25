@@ -1,10 +1,7 @@
 /**
- * debounce-throttle-lite
+ * debounce-throttle-lite: debounce, throttle, batching and rate limiting for sync and async functions.
  *
- * Lightweight, zero-dependency debounce, throttle, rate-limit and batching utilities
- * (sync + async with AbortSignal) with TypeScript support
- *
- * @author Yasar Tahir Kose
+ * @author Yaşar Tahir Köse
  */
 
 import { debounce } from './debounce';

@@ -1,215 +1,63 @@
-# debounce-throttle-lite Full Guide
+# debounce-throttle-lite guide
 
-> Zero-dependency TypeScript debounce & throttle utilities with `leading`, `trailing`, `maxWait`, `.cancel()`, `.flush()`, `.pending`, and `AbortSignal` support.
+Options, async behaviour, React details and runtime support. For a short introduction, see the [README](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/README.md). There is also a [live demo](https://ytahirkose.github.io/debounce-throttle-lite/).
 
-- **[Live Interactive Demo →](https://ytahirkose.github.io/debounce-throttle-lite/)**
-- **[Package README →](https://github.com/ytahirkose/debounce-throttle-lite/blob/main/README.md)**
+- [Debounce and throttle](#debounce-and-throttle)
+- [Async functions](#async-functions)
+- [Per-key debounce](#per-key-debounce)
+- [Batching](#batching)
+- [Rate limiting](#rate-limiting)
+- [React](#react)
+- [Vue, Angular and plain DOM](#vue-angular-and-plain-dom)
+- [Cleanup](#cleanup)
+- [Files and runtime support](#files-and-runtime-support)
 
----
+## Debounce and throttle
 
-## Installation
+`debounce` waits until calls stop for `wait` milliseconds, then runs once with the latest arguments. `throttle` runs at most once per `wait` milliseconds. By default it runs the first call immediately and the latest one at the end of the interval.
 
-```bash
-npm install debounce-throttle-lite
-# or
-pnpm add debounce-throttle-lite
-# or
-yarn add debounce-throttle-lite
-```
-
----
-
-## Debounce vs. Throttle
-
-### Debounce (`debounce(fn, wait, options?)`)
-**"Wait until activity stops for `wait` milliseconds."**
-- **Best for:** Search inputs, form validation, autosave, resize completion.
-- Supports `maxWait` to guarantee execution during continuous bursts.
-
-### Async Race-Safe Debounce (`asyncDebounce(fn, wait, options?)`)
-**"Debounce async work AND abort stale queued or in-flight requests automatically."**
-- **Best for:** Live autocomplete / typeahead search, remote filter queries, AI streaming prompts, async form validation.
-- Passes a fresh `AbortSignal` as the first argument to `fn(signal, ...args)`.
-- Whenever a newer call arrives (or `.cancel()` / external `options.signal` fires), any queued timer AND any currently in-flight `AbortController` are immediately aborted with `AbortError`, preventing slow earlier responses from overwriting faster newer responses.
-- Pre-attaches internal rejection guards on aborted promises so unawaited fire-and-forget calls (`search('r'); search('re'); await search('react')`) never crash Node/browsers with `UnhandledPromiseRejection`, while explicitly awaited callers still receive `AbortError` cleanly (or set `onAbort: 'ignore'`).
-
-### Throttle (`throttle(fn, wait, options?)`)
-**"Run at most once every `wait` milliseconds."**
-- **Best for:** Scroll listeners, mousemove/pointer tracking, rate-limited button clicks, telemetry sampling.
-- Fires on the leading edge by default (`leading: true`) and schedules a trailing call (`trailing: true`) when invoked inside the cooldown window.
-
----
-
-## Framework Examples
-
-### React (`debounce-throttle-lite/react`)
-
-Use the hooks: they are StrictMode-safe and clean up on unmount. (Avoid hand-rolling
-`useMemo(() => debounce(...))` plus an effect that aborts a controller: under React StrictMode the
-memoized function survives the simulated unmount whose cleanup aborted it, so it never runs again.)
-
-```tsx
-import { useState } from 'react';
-import { useAsyncDebounce } from 'debounce-throttle-lite/react';
-
-export function SearchBox() {
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<string[]>([]);
-
-  const search = useAsyncDebounce(
-    async (signal, q: string) => {
-      if (!q.trim()) return [];
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal });
-      return (await res.json()) as string[];
-    },
-    300,
-    { onSuccess: setResults, onAbort: 'ignore' }
-  );
-
-  return (
-    <input
-      value={query}
-      onChange={(e) => {
-        setQuery(e.target.value);
-        void search(e.target.value);
-      }}
-      placeholder={search.state.running ? 'Searching…' : 'Search...'}
-    />
-  );
-}
-```
-
-### Vue 3 Composition API
-
-```vue
-<template>
-  <input v-model="query" @input="handleSearch" />
-</template>
-
-<script setup lang="ts">
-import { onUnmounted, ref } from 'vue';
-import { debounce } from 'debounce-throttle-lite';
-
-const query = ref('');
-const controller = new AbortController();
-
-const performSearch = debounce(
-  async (q: string) => {
-    await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal });
-  },
-  300,
-  { signal: controller.signal }
-);
-
-const handleSearch = () => performSearch(query.value);
-onUnmounted(() => controller.abort());
-</script>
-```
-
-### Angular Service
-
-```typescript
-import { Injectable, OnDestroy } from '@angular/core';
-import { debounce } from 'debounce-throttle-lite';
-
-@Injectable({ providedIn: 'root' })
-export class SearchService implements OnDestroy {
-  private controller = new AbortController();
-
-  search = debounce(
-    async (query: string) => {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
-        signal: this.controller.signal
-      });
-      return response.json();
-    },
-    300,
-    { signal: this.controller.signal }
-  );
-
-  ngOnDestroy() {
-    this.controller.abort();
-  }
-}
-```
-
-### Vanilla JS & DOM Listeners
-
-```javascript
+```ts
 import { debounce, throttle } from 'debounce-throttle-lite';
 
 const controller = new AbortController();
 
-const handleScroll = throttle(
-  () => {
-    document.querySelector('#scroll-y').textContent = `${window.scrollY}px`;
-  },
-  100,
-  { signal: controller.signal }
-);
-
-const saveDraft = debounce(
-  (text) => localStorage.setItem('draft', text),
-  400,
-  { maxWait: 2000, signal: controller.signal }
-);
-
-window.addEventListener('scroll', handleScroll, { signal: controller.signal });
-```
-
----
-
-## Advanced Options & Control Methods
-
-### Options
-
-```ts
-// Debounce options
-const debounced = debounce(fn, 300, {
-  leading: false,   // Invoke on leading edge (default: false)
-  trailing: true,   // Invoke on trailing edge (default: true)
-  maxWait: 1000,    // Guarantee invocation at least every 1000ms
-  signal: ac.signal // Cancel pending calls when AbortSignal aborts
+const save = debounce((text: string) => localStorage.setItem('draft', text), 300, {
+  leading: false, // default: do not run on the first call
+  trailing: true, // default: run after calls stop
+  maxWait: 1000, // while calls keep coming, still run every 1000 ms
+  signal: controller.signal // aborting cancels pending work and ignores later calls
 });
 
-// Throttle options
-const throttled = throttle(fn, 150, {
-  leading: true,    // Invoke on leading edge (default: true)
-  trailing: true,   // Invoke trailing call after cooldown (default: true)
-  signal: ac.signal // Cancel pending calls when AbortSignal aborts
+const onScroll = throttle(() => console.log(window.scrollY), 100, {
+  leading: true, // default
+  trailing: true, // default
+  signal: controller.signal
 });
+
+save('hello');
+save.isPending(); // true
+save.flush(); // run now and return the result
+save.cancel(); // drop the waiting call
+window.addEventListener('scroll', onScroll, { signal: controller.signal });
 ```
 
-### Control API (`.cancel()`, `.flush()`, `.pending`, `.isPending()`)
+A call returns the result of the most recent run, or `undefined` before the first one.
 
-`pending` is a **read-only boolean property** on `debounce`, `throttle` and `rafThrottle`, but a
-**method** on `asyncDebounce`, `asyncThrottle`, `batchDebounce`, `asyncBatchDebounce` and
-`keyedDebounce` (kept for backward compatibility). `isPending()` is a method on **every** utility and returns the same value, so
-prefer it in code that handles several kinds.
+**`pending` and `isPending()`.** `isPending()` is a method on everything except `rateLimit`. `pending` is a boolean property on `debounce`, `throttle` and `rafThrottle`, but a method on the async, batch and keyed functions. It stays that way for backward compatibility, so prefer `isPending()`.
 
-```ts
-const save = debounce(persistForm, 500);
+**Delays.** `wait`, `maxWait` and retry delays are limited to 0..2147483647 ms, the largest delay `setTimeout` supports. `NaN` and negative values count as 0. `maxWait: Infinity` means no maximum. A `maxWait` below `wait` is raised to `wait`.
 
-save({ name: 'Ada' });
-console.log(save.pending);     // true (boolean property, not a method)
-console.log(save.isPending()); // true (same value, method form available everywhere)
+**Compared with lodash.** `debounce` follows lodash's timing. `throttle` differs on purpose: it leaves at least `wait` ms between two runs, while lodash can run again sooner right after a trailing call. With both `leading` and `trailing` set to `false`, nothing runs.
 
-// Execute immediately and clear pending timer
-const result = save.flush();
+## Async functions
 
-// Or discard pending invocation completely
-save.cancel();
-```
-
-### `asyncDebounce` Race-Safe Typeahead Recipe
+`asyncDebounce` and `asyncThrottle` pass an `AbortSignal` as the first argument of your function. Callers do not pass it. Hand it to `fetch` or your SDK so that a replaced request is really cancelled.
 
 ```ts
 import { asyncDebounce } from 'debounce-throttle-lite';
 
-const controller = new AbortController();
-
-const fetchSuggestions = asyncDebounce(
-  async (signal: AbortSignal, query: string) => {
+const suggest = asyncDebounce(
+  async (signal, query: string) => {
     const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as string[];
@@ -217,164 +65,177 @@ const fetchSuggestions = asyncDebounce(
   250,
   {
     maxWait: 1000,
-    signal: controller.signal,
-    onAbort: 'reject' // default; or 'ignore' (see below)
+    retry: { retries: 2, delay: (attempt) => attempt * 150 }
   }
 );
 
-// Even if 're' takes 900ms and 'react' takes 150ms:
-// calling fetchSuggestions('react') immediately aborts 're' via `signal`!
-input.addEventListener('input', async (e) => {
+input.addEventListener('input', async () => {
   try {
-    const items = await fetchSuggestions((e.target as HTMLInputElement).value);
-    renderResults(items);
-  } catch (err) {
-    if ((err as Error)?.name !== 'AbortError') throw err;
+    renderResults(await suggest(input.value));
+  } catch (error) {
+    if ((error as Error).name !== 'AbortError') throw error;
   }
 });
-
-// Control API on asyncDebounce:
-console.log(fetchSuggestions.pending()); // true while queued OR in-flight (method!)
-await fetchSuggestions.flush();          // runs queued work immediately (or awaits in-flight)
-fetchSuggestions.cancel();               // clears timer AND aborts in-flight AbortController
 ```
 
-### `onAbort: 'reject' | 'ignore'`
+- `suggest.isPending()` is `true` while a call waits, runs or is about to retry.
+- `suggest.flush()` starts the waiting call now. If none is waiting, it returns the promise of the running call.
+- `suggest.cancel(reason?)` drops the waiting call and aborts the running one.
 
-- `'reject'` (default): superseded, dropped, cancelled or aborted calls reject with an `AbortError`
-  (unawaited calls never cause unhandled-rejection crashes).
-- `'ignore'`: those promises never reject with an `AbortError` and never hang:
-  - a **superseded** call settles exactly like the call that replaced it (lodash-like: it resolves
-    with the newer call's result, or rejects with the newer call's genuine error);
-  - a call **ignored during a leading-only cooldown** settles like the active leading call (or
-    resolves with the last result once that call finished);
-  - a call dropped with **no replacement** (`.cancel()`, external `signal` abort, both edges
-    disabled) resolves with `undefined` — note this is outside the `Promise<TResult>` type, so
-    check for `undefined` before using the value.
+### Replaced and cancelled calls
 
-### `onError` and unawaited calls
+`onAbort` decides what happens to the promise of a call that was replaced, dropped or cancelled.
 
-Async utilities (`asyncDebounce`, `asyncThrottle`, `asyncBatchDebounce`) reject a failed call's
-promise with the error. If you pass `onError` and it returns normally, the rejection is marked
-as handled, so fire-and-forget calls (`search(q)` without `await`) do not trigger
-`unhandledRejection` (which terminates Node.js by default); callers that `await` still receive the
-error. Without `onError`, catch the promise yourself. If `onError` throws, that error becomes the
-rejection. The **sync** `batchDebounce` is different: `fn`, `onSuccess` and `onError` run
-synchronously, so a throw propagates to the caller of `flush()` / the enqueuing call, or is
-thrown from the timer callback.
+With `'reject'`, the default, it rejects with an `AbortError`. If you did not await the promise, this does not cause an unhandled rejection. If you cancel or abort with your own `Error`, the promise rejects with that error instead. For example, `AbortSignal.timeout()` gives a `TimeoutError`.
 
-### `asyncThrottle` and in-flight work
+With `'ignore'`, it does not reject because of the abort:
+
+- A replaced call settles like the call that replaced it.
+- A call ignored during a leading-only cooldown settles like the running call, or resolves with the last result.
+- A call with no replacement (`cancel()`, an aborted `signal`) resolves with `undefined`. The return type does not show this, so check for it.
+
+### Errors
+
+A failed call rejects its promise. If you do not await the promise, either catch it or pass `onError`. When `onError` returns normally, the rejection counts as handled and Node.js does not exit because of it. Code that awaits the promise still gets the error. If `onSuccess` or `onError` throws, the promise rejects with that error.
+
+### Retry
+
+`retry` is a number, or `{ retries, delay, shouldRetry }`. Attempts are counted from 1. `NaN`, negative and infinite counts mean no retries. A replaced or cancelled call is never retried.
+
+### Observable state
+
+`getState()` returns `{ pending, running, executionCount, errorCount, lastError, lastExecutionTime }`. It returns the same object until something changes, so it works with `useSyncExternalStore`. `subscribe(listener)` returns a function that unsubscribes.
+
+If a listener throws, the call and the other listeners continue. The error is reported with `reportError`, or thrown from a timer where that does not exist. In Node.js that ends the process, like any uncaught error in a timer.
+
+### `asyncThrottle` and running calls
+
+By default, starting a new call aborts the one that is still running. Set `abortPrevious: false` when every started call must finish, for example when saving. Calls that are still waiting are replaced by newer ones either way.
 
 ```ts
+import { asyncThrottle } from 'debounce-throttle-lite';
+
 const sync = asyncThrottle(
-  async (signal: AbortSignal, payload: Payload) => api.save(payload, { signal }),
+  async (signal, payload: { id: string }) => {
+    await fetch('/api/sync', { method: 'POST', body: JSON.stringify(payload), signal });
+  },
   1000,
-  { leading: true, trailing: true, abortPrevious: false }
+  { abortPrevious: false }
 );
 ```
 
-`asyncThrottle` starts `fn` at most once per `wait` ms. By default (`abortPrevious: true`, the
-1.4.0 behaviour) starting a new invocation aborts a call that is still running, which prevents
-stale out-of-order results. Pass `abortPrevious: false` to let in-flight work finish (e.g. saves
-that must all complete): every started call then resolves with its own result. Queued calls that
-have not started are always superseded by newer calls.
+## Per-key debounce
 
-### `keyedDebounce` keys, eviction and results
+`keyedDebounce` keeps a separate timer for each key and removes the key when its work is done.
 
-- `cancel()`, `flush()`, `pending()` / `isPending()` with **no argument** target all keys; an
-  explicitly passed `undefined` targets the `undefined` key.
-- With `maxKeys`, the least-recently-called key is evicted when a new key arrives, and its pending
-  trailing call is **flushed** (invoked immediately) instead of being silently dropped. Eviction
-  does a bounded amount of work per call: if the flushed `func` itself adds keys synchronously,
-  they are trimmed once more, and the map can exceed `maxKeys` only by keys those flushes create
-  in turn until the next new key arrives (before 1.8.2 such a `func` could loop forever).
-- Return values are per key: a call returns the latest result for its own key while that key is
-  active (e.g. the leading-edge result), otherwise `undefined`. `flush(key)` returns that key's
-  result (`undefined` for an inactive key); `flush()` returns the result of the last flushed key.
+```ts
+import { keyedDebounce } from 'debounce-throttle-lite';
 
-### `AbortSignal` Lifecycle
+const saveDocument = keyedDebounce(
+  (doc: { id: string; body: string }) => localStorage.setItem(doc.id, doc.body),
+  1000,
+  { getKey: (doc) => doc.id, maxKeys: 500 }
+);
 
-- Sync utilities (`debounce`, `throttle`, `rafThrottle`, `keyedDebounce`, `batchDebounce`): an
-  aborted signal cancels pending work immediately and ignores future calls.
-- Async utilities: queued and in-flight calls are aborted; later calls settle per `onAbort`
-  (reject with `AbortError`, or resolve `undefined` with `'ignore'`).
-- `rateLimit`: every later call is rejected (`onReject` runs), `remaining()` is `0` and
-  `msUntilNextSlot()` is `Infinity`.
+saveDocument({ id: 'a', body: 'one' });
+saveDocument({ id: 'b', body: 'two' });
+saveDocument.flush('a'); // only document a
+saveDocument.cancel(); // all remaining documents
+```
 
-### Delay limits and `maxWait: Infinity`
+- `cancel`, `flush` and `isPending` take a key. Without an argument they apply to all keys. Passing `undefined` explicitly means the key `undefined`.
+- Set `maxKeys` when keys come from users. A new key above the limit pushes out the least recently called key, whose waiting call runs immediately. If that call throws, the error reaches the caller of the new key and the new call is not scheduled.
+- If your function adds keys while it is being pushed out, the number of keys can go above `maxKeys` for a short time.
+- Return values belong to the key: you get the latest result for that key while it is active, otherwise `undefined`.
 
-Every delay (`wait`, `maxWait`, retry `delay`) is clamped to `0..2147483647` ms. Browsers and
-Node.js overflow larger `setTimeout` delays to ~1 ms, so before 1.7.0 a 30-day `wait` fired almost
-immediately. `NaN` and negative values mean `0`. `maxWait: Infinity` means "no maximum" (lodash
-semantics); before 1.7.0 it behaved like `maxWait: wait`.
-`retry` / `retry.retries` is floored; `0`, negative, `NaN` and non-finite values (including
-`Infinity`) mean no retries, so a retry storm cannot be configured by accident.
+## Batching
 
-A `.subscribe()` listener that throws does not break the call that changed the state nor the other
-listeners: its error is rethrown asynchronously (`reportError`, else from a `setTimeout`), like an
-error in an `EventTarget` listener (since 1.8.1; before, it was thrown into the caller and could
-leave the call running forever). This includes listeners added with `useAsyncDebounce(...).subscribe()`.
-In Node.js, which has no global `reportError`, the error surfaces as an uncaught exception from a
-timer and terminates the process by default, like any error thrown from a timer callback.
+`batchDebounce` collects items and passes them to your function as an array. It flushes after `wait` ms without a new item, after `maxWait`, or when `maxSize` items are waiting.
 
-### `throttle` timing guarantee
+```ts
+import { asyncBatchDebounce, batchDebounce } from 'debounce-throttle-lite';
 
-`throttle` never invokes `fn` sooner than `wait` ms after the previous invocation (verified by a
-seeded property test over hundreds of random call schedules). lodash's `throttle` can fire sooner
-right after a trailing call because it is built on `debounce` with `maxWait`.
+const appendTokens = batchDebounce(
+  (tokens: string[]) => document.body.append(tokens.join('')),
+  16,
+  { maxWait: 50 }
+);
+appendTokens('Hel');
+appendTokens('lo');
+appendTokens.flush(); // for example at the end of a stream
 
-### `rateLimit`: hard quotas (LLM / tool calls, paid APIs)
+const sendEvents = asyncBatchDebounce(
+  async (signal, events: string[]) => {
+    await fetch('/api/events', { method: 'POST', body: JSON.stringify(events), signal });
+    return events.length;
+  },
+  200,
+  { maxSize: 50, maxWait: 1000 }
+);
+const sent = await sendEvents('page-view'); // the result of the whole batch
+```
 
-`throttle` keeps the latest call and runs it later; `rateLimit` **drops** calls over the quota.
-It creates no timers, so there is nothing pending to flush or cancel. Time is measured with the
-monotonic `performance.now()` (falling back to `Date.now()`), so changing the system clock cannot
-lock or reset the quota (pass `now: () => number` to use another clock, e.g. under fake timers that
-leave `performance` real); if the fallback or a custom clock goes backwards, the window restarts at
-the new time and keeps the units already used (sliding and, since 1.8.1, fixed). `limit` and `window` must be numbers (a missing, non-number or `NaN` value throws a `TypeError`). `limit: 0` (or negative) rejects every call, `limit: Infinity` allows every call, and without `cost` a fractional `limit` is floored, so `remaining()` stays an integer. `window` should be a positive finite number of ms: a `window` `<= 0` or `Infinity` does not limit anything (1.7 behaviour; a one-time warning is logged when `process.env.NODE_ENV` is readable and not `"production"`, so production bundles and plain `<script>`/UMD use stay silent). A cost function is validated on every call, also with `limit: 0` or `Infinity`. `msUntilNextSlot()` is rounded up to whole milliseconds, so waiting that long with `setTimeout` never retries too early. An invalid `cost`/`windowType`/`now` throws a
-`TypeError` too. A call that runs consumes its units even if it throws; a zero-cost call always
-runs and is not recorded.
+A new async batch does not abort earlier ones. `cancel()` drops waiting items and aborts all running batches.
+
+`batchDebounce` calls `onSuccess` and `onError` synchronously. If your function throws and there is no `onError`, the error goes to whoever triggered the flush, or is thrown from the timer.
+
+## Rate limiting
+
+`throttle` keeps the latest call and runs it later. `rateLimit` rejects calls over the limit: they return `undefined` and trigger `onReject`. It creates no timers and keeps its count in memory.
 
 ```ts
 import { rateLimit } from 'debounce-throttle-lite';
 
 const ask = rateLimit((prompt: string) => llm.complete(prompt), {
-  limit: 3,             // at most 3 executions
-  window: 60_000,       // per minute
-  windowType: 'sliding', // default; 'fixed' resets one window after the first execution
-  onReject: () => toast(`Slow down: next slot in ${Math.ceil(ask.msUntilNextSlot() / 1000)} s`)
+  limit: 3,
+  window: 60_000,
+  onReject: () => console.warn('Too many questions')
 });
 
-const answer = ask('Summarize this page'); // the promise from llm.complete, or undefined if rejected
-ask.remaining();   // executions left now
-ask.reset();       // e.g. after the user upgrades their plan
+const answer = ask('Summarize this page'); // a promise, or undefined if rejected
+ask.remaining(); // calls left
+ask.msUntilNextSlot(); // 0 when a call is allowed now
+ask.reset(); // forget all counted calls
 ```
 
-Weighted budgets (tokens per minute): pass `cost` (a number, or a function of the call's
-arguments). `remaining()` then reports units, and `msUntilNextSlot(units)` tells you when a call of
-that size fits. A call costing more than `limit` is rejected immediately (it can never fit).
+- `windowType: 'sliding'` is the default: no period of `window` ms contains more than `limit` calls. With `'fixed'`, the count resets `window` ms after the first call, so two bursts can happen close together.
+- `limit: 0` rejects every call. `limit: Infinity` allows every call.
+- A `window` of 0, a negative number or `Infinity` turns limiting off and logs a warning in development.
+- A missing or `NaN` `limit` or `window` throws a `TypeError`. So does an invalid `cost`.
+- A call counts even if your function throws.
+- Time comes from `performance.now()`, so changing the system clock has no effect. Some fake timers do not replace it. In that case pass `now: () => Date.now()`.
+
+### Token budgets
+
+`cost` is a number or a function of the arguments. `limit`, `remaining()` and `msUntilNextSlot(units)` then use the same unit. A call that costs more than `limit` is always rejected. Use whole numbers for units: with fractions such as 0.1, rounding can reject the last call that should just fit.
 
 ```ts
+import { rateLimit } from 'debounce-throttle-lite';
+
+const estimateTokens = (prompt: string) => Math.ceil(prompt.length / 4);
+
 const complete = rateLimit((prompt: string) => llm.complete(prompt), {
   limit: 90_000,
   window: 60_000,
-  cost: (prompt) => Math.ceil(prompt.length / 4) // rough token estimate
+  cost: estimateTokens
 });
 
-// Wait-and-retry recipe (no internal queue): back off for the reported time, with a deadline.
-async function completeWithBackoff(prompt: string, signal = AbortSignal.timeout(120_000)) {
+// Wait for a free slot, but give up when the signal aborts.
+async function completeWhenAllowed(prompt: string, signal = AbortSignal.timeout(120_000)) {
   for (;;) {
-    signal.throwIfAborted(); // respect the deadline before every attempt
+    signal.throwIfAborted();
     const result = complete(prompt);
     if (result !== undefined) return result;
-    const wait = complete.msUntilNextSlot(Math.ceil(prompt.length / 4));
-    if (!Number.isFinite(wait)) throw new Error('Prompt exceeds the per-minute token budget');
+
+    const wait = complete.msUntilNextSlot(estimateTokens(prompt));
+    if (wait === Infinity) throw new Error('The prompt is larger than the whole budget');
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {
         clearTimeout(timer);
         reject(signal.reason);
       };
       const timer = setTimeout(() => {
-        signal.removeEventListener('abort', onAbort); // no listener piles up per retry
+        signal.removeEventListener('abort', onAbort);
         resolve();
       }, wait);
       signal.addEventListener('abort', onAbort, { once: true });
@@ -383,67 +244,144 @@ async function completeWithBackoff(prompt: string, signal = AbortSignal.timeout(
 }
 ```
 
-### React hooks (`debounce-throttle-lite/react`)
+Keep the loop. Another caller may take the slot first, and `setTimeout` can fire up to a millisecond early.
+
+## React
+
+Import the hooks from `debounce-throttle-lite/react`. The file starts with `"use client"`.
 
 | Hook | Use it for |
-|---|---|
-| `useDebouncedValue(value, wait, { equalityFn? })` | Derived state that should settle (search query, filters) |
-| `useThrottledValue(value, wait, { equalityFn? })` | Rendering fast-changing values (streamed LLM text, sliders) at a capped rate |
-| `useDebouncedCallback(cb, wait, opts?)` | Autosave, resize end, validation |
-| `useThrottledCallback(cb, wait, opts?)` | Scroll / pointer / window resize handlers |
-| `useAsyncDebounce(fn, wait, opts?)` | Race-safe fetch with reactive `.state` |
+| --- | --- |
+| `useDebouncedValue(value, wait, options?)` | A value that should settle first, such as a search query |
+| `useThrottledValue(value, wait, options?)` | A value that changes quickly, such as streamed text |
+| `useDebouncedCallback(callback, wait, options?)` | Autosave, validation |
+| `useThrottledCallback(callback, wait, options?)` | Scroll, pointer and resize handlers |
+| `useAsyncDebounce(fn, wait, options?)` | Requests, with a `state` you can render |
 
-Callback hooks return a stable function (safe in dependency arrays) that always calls the latest
-callback. Calls are honoured from the first commit on, including calls from a child's mount effect,
-a layout effect or a ref callback; calls during server rendering or after unmount are ignored
-(`useAsyncDebounce` rejects them with an `AbortError`). A call made while the hook's effect is
-detached (between cleanup and re-run: React StrictMode's simulated remount, a timing option change,
-or an `<Activity>` becoming visible again) is queued and replayed on the re-attached limiter in the
-same commit; if the effect has not re-attached by the next microtask the component is gone, and the
-call is dropped (`useAsyncDebounce` settles it as aborted, without unhandled rejections), so e.g. a
-call from a child's unmount cleanup never runs. In development, StrictMode's simulated unmount runs
-child cleanups once, so a "save on unmount" call from a child cleanup is replayed once there;
-production never does this. Queued calls count for `isPending()`/`pending()`; `cancel()` and
-`dispose()` drop them (async ones reject with `AbortError`), and `flush()` flushes them right after
-they replay on re-attach (in the same commit), or not at all if the component is gone, so
-`save(x); save.flush()` in a child's unmount cleanup never saves after a real unmount. If
-a replayed callback throws, the other queued calls still run, the hook stays intact, and the first
-error is rethrown asynchronously via `reportError` (or a `setTimeout`), like an error thrown from a
-debounce timer. The latest callback is published in `useInsertionEffect`, so a
-child's layout or passive effect always calls the current one. Early calls (before the hook's own
-effect) need a browser-like global `window`; in non-DOM renderers or environments without it
-(React Native without a `window` shim, Ink, Web Workers, Deno without `window`) such calls are
-ignored like server-render calls, and calls from the first commit on work normally. Changing a timing option (`wait`,
-`leading`, …) recreates the limiter and cancels its pending call. `equalityFn` (default `Object.is`) stops objects recreated on every render from restarting
-the timer, also while a value is pending (since 1.8.2). It must behave like an equality: symmetric
-and transitive (e.g. compare ids or keys, not `<=`), otherwise which value ends up committed is
-unspecified. When several equal values arrive during the wait, `useDebouncedValue` keeps the
-**first** one (they do not restart its timer), while `useThrottledValue` commits the **latest** one at
-its next trailing edge.
+```tsx
+import { useState } from 'react';
+import { useAsyncDebounce } from 'debounce-throttle-lite/react';
 
----
+export function SearchBox() {
+  const [results, setResults] = useState<string[]>([]);
 
-## Bundle Formats & Runtime Support
+  const search = useAsyncDebounce(
+    async (signal, query: string) => {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal });
+      return (await res.json()) as string[];
+    },
+    300,
+    { onSuccess: setResults, onError: console.error }
+  );
+  const { state } = search;
 
-- **ESM:** `dist/index.js`
-- **CommonJS:** `dist/index.cjs`
-- **Shared chunk:** `dist/core.js` / `dist/core.cjs` hold the implementation used by both the root
-  entry and the React entry, so importing both does not duplicate code.
-- **Browser UMD (minified):** `dist/index.umd.min.js` (`window.DebounceThrottle`), also exported as
-  `debounce-throttle-lite/umd` (for `<script>`/CDN use only: it has no module exports, so bundlers
-  and Node.js should import the package root) and served by unpkg / jsDelivr.
-  Full bundle ≈ 6 KB min+gzip (6360 bytes, `gzip -9`); ESM consumers tree-shake to what they import.
-- **TypeScript Declarations:** `dist/index.d.ts` (ESM) and `dist/index.d.cts` (CommonJS), with
-  explicit file extensions so `moduleResolution: node16/nodenext` works; zero `@types/node`
-  dependency. `[Symbol.dispose]` is typed only when your `lib` includes `esnext.disposable`, so the
-  declarations also compile with e.g. `lib: ["es2020", "dom"]` and `skipLibCheck: false`.
-- **Runtimes:** browsers with ES2020 support (Chrome/Edge 80+, Firefox 74+, Safari 13.1+; the
-  build keeps `?.` and `??`), Node.js 18+ (CI tests 18, 20, 22, 24 and 26 against the published build; 18 and 20 are end-of-life
-  upstream but stay tested because `engines` declares `>=18`),
-  Bun and Deno (CI smoke tests).
+  return (
+    <>
+      <input onChange={(e) => void search(e.target.value)} />
+      <p>{state.running ? 'Searching…' : `${results.length} results`}</p>
+    </>
+  );
+}
+```
 
----
+**React Compiler.** Read `state` at the top level of the component, as above. `search` is the same function on every render. If you only read `search.state` inside a condition, the compiler can treat it as unchanged and keep showing the old value.
 
-## License
+**Stable functions.** The callback hooks and `useAsyncDebounce` return a function that keeps its identity, so it is safe in dependency arrays. It always calls your latest callback. Inline callbacks do not reset timers. Changing a timing option such as `wait` or `leading` does, and cancels waiting work.
 
-MIT © [Yasar Tahir Kose](https://github.com/ytahirkose)
+**Mount and unmount.** You can call the returned function from effects, layout effects and ref callbacks. Unmounting cancels everything. Calls during server rendering or after unmount do nothing, and `useAsyncDebounce` rejects them with an `AbortError`.
+
+**While effects re-run.** React can detach and re-attach effects, for example in StrictMode, after an option change or when an `<Activity>` becomes visible. Calls made in between are kept and run once the hook is attached again. If the component is really gone, they are dropped. In development, StrictMode simulates an unmount, so a "save on unmount" call in a child's cleanup runs once there. This does not happen in production.
+
+**Without `window`.** In renderers without a global `window`, such as Ink, calls made before the component's first effect are ignored.
+
+**`equalityFn`.** `useDebouncedValue` and `useThrottledValue` compare values with `Object.is`. Pass `equalityFn` when you create a new object on each render, and compare something like an id. When several equal values arrive while one is waiting, `useDebouncedValue` keeps the first and `useThrottledValue` keeps the latest.
+
+Avoid `useMemo(() => debounce(...))` together with an effect that aborts its signal. In StrictMode the memoized function outlives the simulated unmount and stays aborted.
+
+## Vue, Angular and plain DOM
+
+```vue
+<template>
+  <input v-model="query" @input="search(query)" />
+</template>
+
+<script setup lang="ts">
+import { onUnmounted, ref } from 'vue';
+import { asyncDebounce } from 'debounce-throttle-lite';
+
+const query = ref('');
+const results = ref<string[]>([]);
+
+const search = asyncDebounce(
+  async (signal, q: string) => {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal });
+    return (await res.json()) as string[];
+  },
+  300,
+  { onSuccess: (items) => (results.value = items), onError: console.error }
+);
+
+onUnmounted(search.dispose);
+</script>
+```
+
+```typescript
+import { Injectable, OnDestroy } from '@angular/core';
+import { asyncDebounce } from 'debounce-throttle-lite';
+
+@Injectable()
+export class SearchService implements OnDestroy {
+  readonly search = asyncDebounce(async (signal, query: string) => {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal });
+    return (await res.json()) as string[];
+  }, 300);
+
+  ngOnDestroy() {
+    this.search.dispose();
+  }
+}
+```
+
+```javascript
+import { rafThrottle } from 'debounce-throttle-lite';
+
+const move = rafThrottle((event) => {
+  document.querySelector('#cursor').style.transform = `translate(${event.clientX}px, ${event.clientY}px)`;
+});
+window.addEventListener('pointermove', move);
+```
+
+`rafThrottle` uses `requestAnimationFrame`, which browsers pause in background tabs. The waiting call then runs when the tab is visible again. Without `requestAnimationFrame` it uses a 16 ms timer.
+
+## Cleanup
+
+Every function has `dispose()`. It cancels waiting work and removes the listener from the `signal` you passed. Call it when the signal lives longer than the function. `cancel()` keeps the listener, so you can go on using the function.
+
+Where the runtime has `Symbol.dispose`, you can use `using`. TypeScript needs `esnext.disposable` in `lib`.
+
+```ts
+import { debounce } from 'debounce-throttle-lite';
+
+{
+  using log = debounce((message: string) => console.log(message), 100);
+  log('hello');
+  log.flush();
+} // disposed here
+```
+
+## Files and runtime support
+
+| Import | File |
+| --- | --- |
+| `debounce-throttle-lite` | `dist/index.js` (ESM), `dist/index.cjs` (CommonJS) |
+| `debounce-throttle-lite/react` | `dist/react.js`, `dist/react.cjs` |
+| `debounce-throttle-lite/umd` | `dist/index.umd.min.js`, for `<script>` tags only |
+
+The first two share `dist/core.*`, so importing both does not duplicate code. The UMD file sets `window.DebounceThrottle` and has no module exports. unpkg and jsDelivr serve it. It is 6.7 KB minified and gzipped.
+
+- **Browsers:** Chrome and Edge 80, Firefox 74, Safari 13.1 or later (ES2020).
+- **Node.js:** 18 or later. CI tests 18, 20, 22, 24 and 26. Versions 18 and 20 no longer get updates from the Node.js project.
+- **Bun and Deno:** covered by a smoke test in CI.
+- **TypeScript:** works with `moduleResolution` set to `bundler`, `node16` or `nodenext`. `@types/node` is not needed.
+
+MIT © [Yaşar Tahir Köse](https://github.com/ytahirkose)

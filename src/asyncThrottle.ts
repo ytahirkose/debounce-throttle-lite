@@ -10,6 +10,7 @@ import {
   createAbortError,
   createAsyncStateStore,
   createDeferred,
+  earlyTimerRest,
   normalizeRetry,
   markRejectionHandled,
   settleAbortedDeferred,
@@ -279,6 +280,10 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
               failCall(hookError);
               return;
             }
+            // The hooks may have cancelled this call: never arm a timer that nothing would clear.
+            if (entry.deferred.settled) {
+              return;
+            }
             if (allowed) {
               if (delayMs === 0) {
                 runAttempt(nextAttempt);
@@ -304,9 +309,15 @@ export function asyncThrottle<TArgs extends unknown[], TResult>(
     timeoutId = undefined;
     // A call is only ever queued when `trailing` is enabled.
     if (queued) {
+      const now = Date.now();
+      const rest = earlyTimerRest(lastInvokeTime, normalizedWait, now);
+      if (rest > 0) {
+        timeoutId = setTimeout(timerExpired, rest);
+        return;
+      }
       const nextCall = queued;
       queued = undefined;
-      void startCall(nextCall, Date.now());
+      void startCall(nextCall, now);
     } else {
       syncState();
     }

@@ -1,6 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [1.8.8] - 2026-12-25
+
+### Fixed
+- `asyncDebounce`: a call made right after `cancel()` inside an abort listener lost its timer, so its promise never settled.
+- `asyncDebounce` / `asyncThrottle`: cancelling from `retry.shouldRetry` or `retry.delay` left the retry timer running, which could keep Node.js alive for the whole delay.
+- `keyedDebounce` with `leading: true` and `maxWait` ran twice per `maxWait` during a long burst. It now runs as often as `debounce`.
+- `throttle` / `asyncThrottle` could run about 1 ms before `wait` was over, because timers can fire early.
+- Types: `using fn = debounce(...)` compiles. `[Symbol.dispose]` was declared as optional, which TypeScript rejects.
+- Types: `asyncDebounce(async (signal, q: string) => ..., 300, { onSuccess: setResults })` compiles. The arguments were inferred from `onSuccess` / `onError` when `signal` had no annotation.
+
+### Documentation
+- Shorter README, guide, `llms.txt`, `AGENTS.md`, `SECURITY.md` and agent skill. Corrected bundle sizes, the release workflow name and the first version with provenance (1.8.7).
+- `useAsyncDebounce`: with React Compiler, read `state` at the top level of the component.
 
 ## [1.8.7] - 2026-12-25
 
