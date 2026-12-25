@@ -21,6 +21,8 @@ name: Publish to npm (manual)
 #
 # Run it from `main`, or from a `v<version>` tag whose commit is on `main` and matches package.json.
 on:
+  push:
+    tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
       dry-run:
@@ -122,7 +124,7 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ !inputs.dry-run }}
+    if: ${{ github.event_name == 'push' || !inputs.dry-run }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm
