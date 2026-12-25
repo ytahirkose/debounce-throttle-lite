@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.8.7] - 2026-12-25
+
+### Release Integrity
+- Fix relative tarball path (`./pkg/$TARBALL`) for npm 11 OIDC Trusted Publishing with SLSA provenance.
+- Add `npm audit` / `npm audit signatures` to CI and document releases in `RELEASING.md`.
+
 ## [1.8.6] - 2026-12-25
 
 ### Documentation

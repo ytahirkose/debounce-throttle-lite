@@ -168,4 +168,4 @@ jobs:
             *-*) tag=next ;;
             *) tag=latest ;;
           esac
-          npm publish "pkg/$TARBALL" --provenance --access public --ignore-scripts --tag "$tag"
+          npm publish "./pkg/$TARBALL" --provenance --access public --ignore-scripts --tag "$tag"
